@@ -37,11 +37,10 @@ vp9 = ["dep:env-libvpx-sys", "video-encode"]
 vp9-bindgen = ["vp9", "env-libvpx-sys/generate"]
 # `video-encode` (NOT default): compile the AV1 encoder on non-Windows hosts.
 #
-# On Windows the encoder is always built -- it is the only platform with local screen capture, so
-# there is something to encode. Elsewhere there is nothing to feed it yet, so it is opt-in: it links
+# On Windows the encoder is always built, because screen capture always is. Elsewhere capture is
+# itself opt-in (`linux-capture`, `mac-capture`, which imply this), so the encoder is too: it links
 # SVT-AV1, and the headless Linux server package has no reason to carry a video codec it cannot use.
-# This exists so the Linux/macOS capture work can be developed and CI-checked against a real encoder
-# before any capture backend lands. Enabling it on Windows is a no-op (the encoder is already in).
+# Enabling it on Windows is a no-op (the encoder is already in).
 video-encode = ["dep:shiguredo_svt_av1"]
 # `video-encode-source`: same, but COMPILE SVT-AV1 from source instead of downloading a prebuilt.
 #
@@ -109,8 +108,8 @@ serde_json = "1"
 # the tree via rustls.
 ring = "0.17"
 
-# Windows-only screen capture (WGC). The video capture module is cfg'd to Windows;
-# Linux capture (PipeWire) is a follow-up.
+# Windows screen capture (WGC). Linux (portal + PipeWire) and macOS (ScreenCaptureKit) capture are
+# behind the `linux-capture` / `mac-capture` features, with their dependencies in their own tables.
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-capture = "2.0.0"
 # Media Foundation (GPU AV1 encode) + WASAPI process-loopback capture.
@@ -131,7 +130,8 @@ windows = { version = "0.62", features = [
 ] }
 # `#[implement]` (COM callback for ActivateAudioInterfaceAsync) emits windows_core paths.
 windows-core = "0.62"
-# Video encoders — Windows-only (the only platform with local screen capture today).
+# Video encoders — unconditional on Windows, where screen capture is always built in (elsewhere
+# they are behind `video-encode`, see the non-Windows table below).
 # Software AV1: prebuilt SvtAv1Enc static lib (Windows needs only curl/tar/certutil; wraps
 # SVT-AV1 v4.1.0; crate is edition 2024 → rustc >= 1.88).
 shiguredo_svt_av1 = "2026.1.0"
@@ -205,8 +205,8 @@ priority = "optional"
 extended-description = """
 Newfoundsync headless server: serves the embedded web client over HTTPS + WebSocket so LAN \
 browsers clock-sync and play audio in lock-step. Audio source is a PulseAudio/PipeWire monitor \
-(--capture system) or a web-cast uplink (--capture web). Screen video and per-window capture are \
-Windows-only; this Linux build is audio + web-cast relay."""
+(--capture system) or a web-cast uplink (--capture web). This package is audio + web-cast relay: \
+screen capture needs a desktop session and is in the Flatpak build instead."""
 depends = "$auto"
 conflicts = "newfoundsync-gui"
 assets = [
@@ -229,7 +229,12 @@ extended-description = """
 Newfoundsync desktop server: a small window that picks an audio source, shows a QR code for \
 listeners to scan, and serves the embedded web client over HTTPS + WebSocket so LAN browsers \
 clock-sync and play in lock-step. Audio comes from a PulseAudio/PipeWire monitor — the whole \
-system output, or a single application. Screen video and per-window capture are Windows-only."""
+system output, or a single application. This package does not capture the screen; on Linux that \
+is in the Flatpak build, or a browser can cast video up (--capture web --video)."""
+# `$auto` reads the linked sonames from the ELF, which misses everything eframe/wgpu dlopen at
+# runtime: without these the package installs cleanly and then fails to open a window. Same list,
+# in Debian names, as the RPM gui variant's hand-written `requires` below — keep the two in step.
+depends = "$auto, libxkbcommon0, libwayland-client0, libx11-6, libxcursor1, libxrandr2, libxi6, libgl1, libvulkan1"
 assets = [
     ["target/release/newfoundsync", "usr/bin/", "755"],
     ["../../flatpak/ca.newfoundsync.Newfoundsync.desktop", "usr/share/applications/", "644"],
@@ -277,7 +282,7 @@ assets = [
 ]
 
 # Hand-listed because find-requires cannot see a dlopen. Without these the package installs on a
-# fresh box and then fails to open a window — the exact defect the .deb still has.
+# fresh box and then fails to open a window — the .deb gui variant lists the same set under `depends`.
 [package.metadata.generate-rpm.variants.gui.requires]
 libxkbcommon = "*"
 libwayland-client = "*"

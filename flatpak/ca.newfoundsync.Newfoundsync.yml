@@ -1,4 +1,7 @@
-# Flatpak manifest — the GRAPHICAL Newfoundsync desktop server, built in-runtime.
+# Flatpak manifest — the AUDIO-ONLY variant of the graphical desktop server (no screen capture, no
+# video encoder): smaller and about half the build time. NOT what the release ships — that is
+# ca.newfoundsync.Newfoundsync.screencast.yml, which flatpak/build-bundle.sh uses by default
+# (`flatpak/build-bundle.sh flatpak/ca.newfoundsync.Newfoundsync.yml` builds this one instead).
 # Build from the repo root:
 #   flatpak-builder --user --force-clean --install-deps-from=flathub \
 #     --repo=/tmp/nfs-flatpak-repo build-dir flatpak/ca.newfoundsync.Newfoundsync.yml
@@ -30,8 +33,8 @@ modules:
       # bootstrap a current stable toolchain with rustup instead. (curl ships in the Freedesktop SDK.)
       - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o rustup-init.sh
       - sh rustup-init.sh -y --profile minimal --default-toolchain stable --no-modify-path
-      # Default features = the egui GUI. Video encoders (SVT-AV1/libvpx) are cfg(windows)-only,
-      # so this Linux build is audio + web-cast relay — no libvpx/SVT-AV1 C deps pulled in.
+      # Default features = the egui GUI and nothing else: off Windows the video encoders are behind
+      # opt-in features, so this build is audio + web-cast relay with no libvpx/SVT-AV1 C deps.
       - $CARGO_HOME/bin/cargo build --release -p newfoundsync
       - install -Dm755 target/release/newfoundsync /app/bin/newfoundsync
       - install -Dm644 flatpak/ca.newfoundsync.Newfoundsync.desktop /app/share/applications/ca.newfoundsync.Newfoundsync.desktop

@@ -6,16 +6,33 @@ see [`../crates/desktop/packaging/README-debian.md`](../crates/desktop/packaging
 
 ## Build (any Linux with flatpak + flatpak-builder)
 
+Two manifests live here:
+
+- **`ca.newfoundsync.Newfoundsync.screencast.yml` — what the release ships.** The GUI plus Linux
+  screen capture (xdg-desktop-portal + PipeWire), the AV1 encoder (VA-API / NVENC hardware via
+  FFmpeg, else SVT-AV1) and VP9: `--features linux-hw-encode,vp9-bindgen`.
+- `ca.newfoundsync.Newfoundsync.yml` — an audio + web-cast-relay-only variant: no screen capture and
+  no video encoder, about half the build time.
+
+`build-bundle.sh` builds the shipped one by default and writes `~/Desktop/Newfoundsync-<version>.flatpak`.
+Note that it also **installs** the result system-wide (expect a polkit prompt; the script's comments
+say why). Pass the other manifest as its first argument to build the audio-only variant.
+
 ```bash
-sudo apt install -y flatpak flatpak-builder
+flatpak/build-bundle.sh
+```
+
+Or by hand, without installing anything:
+
+```bash
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
 
-# From the repo root — pulls the runtime/SDK/rust extension, builds in-sandbox:
+# From the repo root — pulls the runtime/SDK/extensions, builds in-sandbox:
 flatpak-builder --user --force-clean --install-deps-from=flathub \
-  --repo=/tmp/nfs-flatpak-repo build-dir flatpak/ca.newfoundsync.Newfoundsync.yml
+  --repo=$HOME/nfs-flatpak-repo build-dir flatpak/ca.newfoundsync.Newfoundsync.screencast.yml
 
 # Single-file bundle you can carry to another machine:
-flatpak build-bundle /tmp/nfs-flatpak-repo ca.newfoundsync.Newfoundsync.flatpak ca.newfoundsync.Newfoundsync
+flatpak build-bundle $HOME/nfs-flatpak-repo ca.newfoundsync.Newfoundsync.flatpak ca.newfoundsync.Newfoundsync
 ```
 
 ## Install + run the bundle on another machine
@@ -33,5 +50,5 @@ flatpak run ca.newfoundsync.Newfoundsync
 - The manifest builds with `--share=network` so cargo can fetch crates during the build — fine for a
   local build. A Flathub submission would instead vendor crates offline via a generated
   `cargo-sources.json` (flatpak-cargo-generator).
-- Video encoders (SVT-AV1 / libvpx) are `cfg(windows)`-only, so the Linux/Flatpak build is
-  audio + web-cast relay — no libvpx/SVT-AV1 C dependencies.
+- Screen capture needs no extra `finish-args`: the portal's own prompt is the permission. It does
+  need a desktop session with a portal backend (xdg-desktop-portal-kde / -gnome) at runtime.

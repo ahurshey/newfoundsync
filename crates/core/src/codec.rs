@@ -133,8 +133,9 @@ impl Encoder {
 
 /// Decodes wire payloads back into canonical PCM frames.
 ///
-/// Browsers decode for themselves, except the Google Cast page: it runs over plain HTTP, where browsers
-/// hide WebCodecs, so the server decodes Opus to PCM for that one connection. It is also the **test
+/// Browsers decode for themselves, except the TV app's sound-only fallback page (`/tv`, `/ws?pcm=1`):
+/// it runs over plain HTTP, where browsers hide WebCodecs, so the server decodes Opus to PCM for that
+/// one connection. It is also the **test
 /// oracle for [`Encoder`]**: `pcm_roundtrip_is_lossless` and `opus_roundtrip_at_320k` verify the encoder
 /// emits something that actually decodes back.
 pub enum Decoder {

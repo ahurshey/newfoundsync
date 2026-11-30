@@ -13,16 +13,14 @@
 # Kept separate from ca.newfoundsync.Newfoundsync.yml because it roughly doubles the build time and
 # the image for a feature that only works on a machine with a desktop session and a portal backend.
 #
-# Build exactly like the other one, pointing at this file:
-#   flatpak run org.flatpak.Builder --user --force-clean --disable-rofiles-fuse #     --repo=<repo> <builddir> flatpak/ca.newfoundsync.Newfoundsync.screencast.yml
+# THIS is the manifest the released Flatpak is built from: flatpak/build-bundle.sh uses it by default.
+# Build from the repo root with that script, or by hand:
+#   flatpak run org.flatpak.Builder --user --force-clean --disable-rofiles-fuse \
+#     --repo=<repo> <builddir> flatpak/ca.newfoundsync.Newfoundsync.screencast.yml
 #
 # No extra finish-args are needed for capture: talking to org.freedesktop.portal.Desktop is what
 # portals exist for, and a sandboxed app may call ScreenCast without additional permissions. The
 # portal prompt is the permission.
-# Build from the repo root:
-#   flatpak-builder --user --force-clean --install-deps-from=flathub \
-#     --repo=/tmp/nfs-flatpak-repo build-dir flatpak/ca.newfoundsync.Newfoundsync.yml
-#   flatpak build-bundle /tmp/nfs-flatpak-repo ca.newfoundsync.Newfoundsync.flatpak ca.newfoundsync.Newfoundsync
 app-id: ca.newfoundsync.Newfoundsync
 runtime: org.freedesktop.Platform
 runtime-version: '24.08'

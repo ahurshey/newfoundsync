@@ -1,6 +1,7 @@
 # Newfoundsync — headless server `.deb` (Debian / Ubuntu)
 
-This builds an **audio-only headless server** (no GUI; no screen video — that is Windows-only).
+This builds an **audio-only headless server** (no GUI; no screen video — Linux screen capture needs
+a desktop session and ships in the [Flatpak](../../../flatpak/README.md) instead).
 The Linux box serves the embedded web client over HTTPS + WebSocket; LAN browsers clock-sync and
 play audio in lock-step. Audio comes from a browser **web-cast uplink** (`--capture web`, the
 default in the bundled systemd unit) or a PulseAudio/PipeWire **monitor** (`--capture system`).
@@ -22,8 +23,8 @@ cargo install cargo-deb
 The C deps: `libpulse-dev` (PipeWire/PulseAudio monitor capture — **the easiest one to miss, and the
 build hard-fails without it**; Fedora: `pulseaudio-libs-devel`), `libopus-dev` (Opus, for
 `audiopus_sys` — without it the crate builds Opus from vendored source and needs autotools), and
-`libasound2-dev` (ALSA, for cpal). **No** libvpx / SVT-AV1 / NASM / CMake are needed — the video
-encoders are Windows-only and aren't compiled here.
+`libasound2-dev` (ALSA, for cpal). **No** libvpx / SVT-AV1 / NASM / CMake are needed — off Windows
+the video encoders are behind opt-in features and aren't compiled here.
 
 **For the optional graphical build** (`cargo deb -p newfoundsync` *with* default features = the
 egui GUI), also install the display-stack dev libs:
@@ -89,15 +90,17 @@ Open `https://<server-ip>:47000` in a LAN browser and accept the self-signed cer
 - **Scope of the Linux port.** Build, install, and run are verified on Ubuntu 26.04 (both the default
   and `--no-default-features` configs), serving audio from a PipeWire/PulseAudio monitor plus
   web-cast relay, including **per-app** audio (a monitor capture narrowed to one application's
-  stream). What is *not* here: local **screen capture** and per-*window* capture, both still
-  Windows-only. If the build or run errors on your box, paste the output and we'll fix the
+  stream). What is *not* in this package: local **screen capture** (it needs a desktop session with a
+  portal backend, so it ships in the Flatpak — `linux-capture`) and per-*window* capture
+  (Windows-only). If the build or run errors on your box, paste the output and we'll fix the
   platform gate.
 
 ## Building the AV1 encoder off Windows (`video-encode`)
 
-Not needed for the shipped packages — they are audio + web-cast relay, and the encoder has nothing
-to feed it until Linux screen capture lands. It exists so that work can be built and CI-checked
-against a real encoder. On Windows the encoder is always compiled; elsewhere it is opt-in.
+Not needed for the `.deb` — it is audio + web-cast relay, and without screen capture the encoder has
+nothing to feed it. `linux-capture` (the Flatpak's screen capture) implies `video-encode-source`, so
+these are also the build deps for that. On Windows the encoder is always compiled; elsewhere it is
+opt-in.
 
 ```bash
 sudo apt-get install -y cmake nasm git g++ libclang-dev

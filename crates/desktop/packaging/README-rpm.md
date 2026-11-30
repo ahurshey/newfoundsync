@@ -85,8 +85,8 @@ sudo systemctl enable --now newfoundsync    # or run it as a service
   so loudly rather than pretending to work — nothing is audible on such a host, and a whole-system
   capture carries only what applications still push into the dummy. Per-app capture still works
   there, which makes it a reasonable way to test on headless hardware.
-- Screen/video capture is Windows-only; on Linux have a browser cast it up
-  (`--capture web --video`).
+- The `.rpm`s have no screen capture: on Linux that is in the Flatpak build (`linux-capture`). With
+  an `.rpm`, have a browser cast video up (`--capture web --video`).
 
 ## The AV1 encoder off Windows (`video-encode`) — currently broken on Fedora
 

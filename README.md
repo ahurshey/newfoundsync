@@ -9,8 +9,10 @@ few seconds, clock-syncs, and plays back in lock-step with everything else.
 Built in Rust. The sync core is ported from the proven
 [`ensemble`](../ensemble) project, with capture ideas from
 [`soundsync`](../soundsync). The server runs on **Windows, Linux and macOS** — Linux does audio
-(PipeWire/PulseAudio monitor capture, whole-system or per-app) and web-cast relay; macOS does audio
-via a CoreAudio process tap (no driver, no BlackHole); local *screen* capture is still Windows-only. The client is any modern browser.
+(PipeWire/PulseAudio monitor capture, whole-system or per-app), web-cast relay, and screen capture
+through the desktop portal in the Flatpak build; macOS does audio via a CoreAudio process tap (no
+driver, no BlackHole) and screen capture via ScreenCaptureKit. Capturing a single *window* is
+Windows-only. The client is any modern browser.
 
 ```
 ┌──────────────── server (this PC) ────────────────┐        ┌──────── browser client ────────┐
@@ -272,8 +274,10 @@ cargo build --release --features vp9
 > loopback, Linux via a PipeWire/PulseAudio monitor (per-app narrows that monitor to one
 > application's stream, so the app keeps playing out the speakers). Per-*window* capture stays
 > Windows-only — on Linux audio belongs to a process, and nothing maps a window to a stream.
-> *Screen video* capture is **Windows-only**
-> (WGC + Media Foundation / SVT-AV1). To get video on Linux, have a browser cast it up —
+> *Screen video* capture: Windows via WGC (Media Foundation GPU AV1, else SVT-AV1); Linux via the
+> xdg-desktop-portal ScreenCast + PipeWire, built into the Flatpak (`linux-capture`, with VA-API /
+> NVENC hardware AV1 from `linux-hw-encode`) but not the `.deb`/`.rpm`; macOS via ScreenCaptureKit
+> (`mac-capture`). Without local capture, have a browser cast video up —
 > `--capture web --video` (the `--video` flag is required; `--capture web` alone relays audio only,
 > and add `--resolution`/`--fps` to dictate the quality the caster encodes to). The browser client
 > works everywhere.
@@ -488,21 +492,22 @@ file could ship green. VP9/libvpx stays out of CI by being an opt-in feature, so
 whole-system or per-app — on Linux), Opus/PCM, HTTPS+WebSocket streaming to browser clients, NTP clock sync, jitter-buffered
 deadline-scheduled playout, the PI rate servo, per-device + master volume, per-device sync trim, mic
 auto-calibration (single + "Calibrate all"), client-reported sync, optional AV1/VP9 screen video
-(Windows) or a browser cast as the source, an egui server GUI with a live client mixer, `/status` +
+(Windows, Linux Flatpak, macOS) or a browser cast as the source, an egui server GUI with a live client mixer, `/status` +
 `/health` pages, light/dark themes, and a headless CLI.
 
 **Test coverage, honestly:** the workspace suite covers the codec round-trips, frame/buffer
 constants, and video config — all pure functions. The **sync and playout path itself is not unit
-tested**: the clock-offset selection, the PI servo, and the calibration correlation live in
-`app.js`, where the browser suite only asserts that playback *starts*, not that it lands at the
-right instant. Sync regressions are still caught by a human standing between two speakers.
+tested**: the clock-offset selection and the PI servo live in `app.js`, where the browser suite
+only asserts that playback *starts*, not that it lands at the right instant. (The calibration DSP
+was split out into `nfs-dsp.js` and has its own node unit tests: `e2e/unit`.) Sync regressions are still caught by a human standing between two speakers.
 
 **Since shipped:** the Linux server (PipeWire/PulseAudio monitor capture — whole-system, a
 single application, *or* a dedicated "Newfoundsync" output device — plus `.deb`, `.rpm` and Flatpak packaging), the PI rate servo, web-client
-casting (a browser becomes the source), and the `/health` diagnostic endpoint.
+casting (a browser becomes the source), the `/health` diagnostic endpoint, Linux screen capture via
+the PipeWire ScreenCast portal with VA-API / NVENC hardware AV1 (Flatpak), the macOS server
+(CoreAudio process taps, ScreenCaptureKit), and the Google TV / Android TV app.
 
-**Planned:** native Linux *screen* capture via the PipeWire ScreenCast portal, VA-API GPU encode,
-FEC for lossy Wi-Fi, and system-tray minimize.
+**Planned:** FEC for lossy Wi-Fi, and system-tray minimize.
 
 This is a **trusted-LAN** tool: the TLS cert exists only to satisfy the browser's
 secure-context requirement (self-signed, accept-once). No accounts, no cloud, no

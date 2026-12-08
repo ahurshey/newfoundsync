@@ -80,9 +80,9 @@ module.exports = defineConfig({
     // (where the real breakage has lived) — closing the "only ever tested on Chrome" gap. Its
     // WebCodecs is incomplete, so the Start/decode smoke self-scopes to chromium (see smoke.spec.js).
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
-    // Firefox is supported in principle but hit a Windows-local `spawn UNKNOWN` launch error on the
-    // build box (works on Linux/CI). Re-enable after `npx playwright install firefox`:
-    // { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    // Firefox runs in CI (Linux). On the Windows build box it once hit a local `spawn UNKNOWN`
+    // launch error; there, use --project=chromium (or webkit) instead of running everything.
+    { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
   ],
   // Boot the real server for the duration of the run, then kill it. `--capture web` (web-uplink relay)
   // needs NO local audio device, so this runs identically on the Windows build box and on headless

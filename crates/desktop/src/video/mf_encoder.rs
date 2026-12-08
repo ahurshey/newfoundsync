@@ -55,6 +55,10 @@ impl MfEncoder {
         if width % 2 != 0 || height % 2 != 0 {
             bail!("dimensions must be even ({width}x{height})");
         }
+        // SAFETY: COM + Media Foundation FFI on this thread, after CoInitializeEx/MFStartup. The
+        // raw parts: MFTEnumEx returns a CoTaskMem array of `count` owned `Option<IMFActivate>`s,
+        // which we read only within `count`, take ownership of exactly once each (`ptr::read`, so
+        // each drops/Releases once) and then free with CoTaskMemFree, on both paths.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED); // per-thread; ignore "already init"
             MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET).context("MFStartup")?;
@@ -169,6 +173,8 @@ impl MfEncoder {
         }
         self.last_key = false; // set by drain_output if the MFT marks this output a clean point
         self.bgra_to_nv12(bgra);
+        // SAFETY: `make_input_sample` and `pump` only need a live transform on a COM-initialised
+        // thread, which `new_av1` established for this encoder (it is used from that thread).
         let out = unsafe {
             let sample = self.make_input_sample()?;
             self.pump(&sample)?
@@ -189,6 +195,10 @@ impl MfEncoder {
     ///
     /// Now: poll with `MF_EVENT_FLAG_NO_WAIT` until [`PUMP_DEADLINE`], then return `Err` so
     /// `media.rs` treats it as an ordinary (rate-limit-logged) encode failure and keeps serving.
+    ///
+    /// # Safety
+    ///
+    /// COM must be initialised on the calling thread (as by `new_av1`).
     unsafe fn pump(&mut self, sample: &IMFSample) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         let started = std::time::Instant::now();
@@ -247,6 +257,14 @@ impl MfEncoder {
 
     // --- internals ---
 
+    /// Pull one output sample from the MFT and append its bytes to `out`.
+    ///
+    /// # Safety
+    ///
+    /// COM must be initialised on the calling thread. Internally: the two `ManuallyDrop` fields of
+    /// MFT_OUTPUT_DATA_BUFFER are each taken exactly once after ProcessOutput, so the sample and
+    /// event refs are released once; the locked buffer is read only within the `len` bytes Lock
+    /// reported, and the slice is copied out before Unlock.
     unsafe fn drain_output(&mut self, out: &mut Vec<u8>) -> Result<()> {
         let provided = if self.provides_samples {
             None
@@ -288,6 +306,12 @@ impl MfEncoder {
         }
     }
 
+    /// Wrap the current NV12 frame in an IMFSample.
+    ///
+    /// # Safety
+    ///
+    /// COM must be initialised on the calling thread. Internally: the buffer is created with a max
+    /// length of exactly `nv12.len()` bytes, so the copy into the locked pointer stays in bounds.
     unsafe fn make_input_sample(&self) -> Result<IMFSample> {
         let len = self.nv12.len() as u32;
         let buffer = MFCreateMemoryBuffer(len).context("MFCreateMemoryBuffer")?;
@@ -303,6 +327,11 @@ impl MfEncoder {
         Ok(sample)
     }
 
+    /// An empty output sample, for MFTs that do not allocate their own.
+    ///
+    /// # Safety
+    ///
+    /// COM must be initialised on the calling thread.
     unsafe fn alloc_output_sample(&self) -> Result<IMFSample> {
         let info = self.transform.GetOutputStreamInfo(0)?;
         let size = info.cbSize.max(self.width * self.height);
@@ -358,6 +387,7 @@ impl MfEncoder {
 
 impl Drop for MfEncoder {
     fn drop(&mut self) {
+        // SAFETY: plain messages to the live transform this encoder owns; failures are ignored.
         unsafe {
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             let _ = self.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_END_STREAMING, 0);

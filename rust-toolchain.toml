@@ -1,0 +1,11 @@
+# The ONE Rust version every build uses: CI (`rustup toolchain install` reads this file), both Flatpak
+# manifests, and any local `cargo` run through rustup. Before this, CI took whatever "stable" was that
+# day and the Flatpak curl'd rustup's "stable" at build time, so a release build changed whenever
+# upstream did, with no commit to blame.
+#
+# To move it: bump `channel`, let CI go green, and commit. The floor is `rust-version` in the crate
+# manifests (eframe 0.34 needs 1.92); this must stay at or above it.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

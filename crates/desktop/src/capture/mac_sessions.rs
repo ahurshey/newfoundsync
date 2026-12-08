@@ -53,6 +53,8 @@ struct Proc {
 
 fn exe_path(pid: i32) -> Option<String> {
     let mut buf = vec![0u8; 4096];
+    // SAFETY: `buf` is a live, writable allocation of exactly `buf.len()` bytes, and proc_pidpath
+    // writes at most `buffersize` bytes.
     let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
     if n <= 0 {
         return None;
@@ -67,6 +69,7 @@ fn app_name(path: &str) -> Option<String> {
 }
 
 fn owner_of(pid: i32) -> i32 {
+    // SAFETY: takes and returns plain integers; an unknown pid yields an error value, not UB.
     let r = unsafe { responsibility_get_pid_responsible_for_pid(pid) };
     if r > 0 {
         r
@@ -83,6 +86,7 @@ fn process_objects() -> Vec<Proc> {
     };
     let sys = kAudioObjectSystemObject as AudioObjectID;
     let mut size: u32 = 0;
+    // SAFETY: `a` and `size` are live locals; the call only reads the address and writes `size`.
     let st = unsafe { AudioObjectGetPropertyDataSize(sys, NonNull::from(&a), 0, std::ptr::null(), NonNull::from(&mut size)) };
     if st != 0 || size == 0 {
         if st != 0 {
@@ -91,6 +95,15 @@ fn process_objects() -> Vec<Proc> {
         return Vec::new();
     }
     let mut ids = vec![0 as AudioObjectID; size as usize / std::mem::size_of::<AudioObjectID>()];
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    // Tell CoreAudio the buffer's real byte length, not the size it reported: they differ if that
+    // size was not a whole number of IDs, and the in-out size is what bounds the write.
+    size = (ids.len() * std::mem::size_of::<AudioObjectID>()) as u32;
+    // SAFETY: `ids` is a live allocation of exactly `size` bytes (just set), so CoreAudio cannot
+    // write past it; if the list grew meanwhile it truncates rather than overflowing. `ids` is
+    // non-empty (checked above), so its pointer is a real allocation.
     let st = unsafe {
         AudioObjectGetPropertyData(
             sys,

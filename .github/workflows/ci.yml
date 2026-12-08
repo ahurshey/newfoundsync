@@ -18,6 +18,13 @@ concurrency:
 # the Media Foundation encoder, WGC screen capture. That was HALF the Rust in the repo never being
 # compiled by CI, so a type or borrow error in gui.rs could ship green. The `gui-check` and `windows`
 # jobs exist purely to close that gap — keep them.
+#
+# Lint policy. Every compile gate below runs `cargo clippy` instead of `cargo check` (same type-check,
+# plus lints, for about the same time). Clippy's default warnings are reported but NOT fatal yet --
+# the codebase has a backlog (mostly dead code in the headless build) to work down first. Two things
+# ARE fatal: clippy's deny-by-default correctness lints, and an `unsafe` block or impl without a
+# `// SAFETY:` comment (`-D clippy::undocumented_unsafe_blocks`), because every unsafe site is FFI
+# whose reasoning should be written down where it is used.
 jobs:
   # A release bumps the version by hand in the crate, the Flatpak metainfo (what `flatpak info`
   # reports) and the Android TV manifest. Seconds to run, so a stale one never ships.
@@ -31,7 +38,7 @@ jobs:
 
   # Type-check the GUI. Compiling gui.rs at all is the point; no tests here need a display.
   gui-check:
-    name: cargo check with the GUI feature (Linux)
+    name: cargo clippy + fmt with the GUI feature (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,17 +52,22 @@ jobs:
             libxkbcommon-dev libwayland-dev libxcb1-dev libx11-dev libxrandr-dev \
             libxi-dev libxcursor-dev libgl1-mesa-dev
 
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Installs exactly what rust-toolchain.toml pins (rustup is preinstalled on every runner).
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
           key: gui-check
 
+      # rustfmt.toml is the style; formatting is a check, not a debate.
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
       # Default features = `gui`. --all-targets so the GUI's tests/examples type-check too.
-      - name: cargo check (default features, incl. gui.rs)
-        run: cargo check --workspace --all-targets
+      - name: cargo clippy (default features, incl. gui.rs)
+        run: cargo clippy --workspace --all-targets -- -D clippy::undocumented_unsafe_blocks
 
   # Compile + test the Windows-only half: WASAPI capture, the MF encoder, WGC capture.
   #
@@ -69,8 +81,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Installs exactly what rust-toolchain.toml pins (rustup is preinstalled on every runner).
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -83,10 +96,15 @@ jobs:
       - name: cargo test (default features)
         run: cargo test --workspace --all-targets
 
+      # Most of the repo's `unsafe` is Windows FFI (WASAPI, Media Foundation, Win32), so this is
+      # where the SAFETY-comment gate matters most.
+      - name: cargo clippy (default features)
+        run: cargo clippy --workspace --all-targets -- -D clippy::undocumented_unsafe_blocks
+
       # The headless Windows build broke once before (a windows-rs feature was only satisfied via
       # eframe's feature unification), so check it explicitly rather than assuming.
-      - name: cargo check (headless)
-        run: cargo check -p newfoundsync --no-default-features
+      - name: cargo clippy (headless)
+        run: cargo clippy -p newfoundsync --no-default-features -- -D clippy::undocumented_unsafe_blocks
 
   test:
     name: cargo test + browser E2E (Linux)
@@ -106,8 +124,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libopus-dev libasound2-dev libpulse-dev
 
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Installs exactly what rust-toolchain.toml pins (rustup is preinstalled on every runner).
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -126,11 +145,14 @@ jobs:
         with:
           node-version: 20
 
-      - name: Install E2E deps + Chromium
+      # All three engines. WebKit is Safari's engine and the ONLY one on iPhone/iPad, where the
+      # page lifecycle (service worker, reload, idle) has broken before; specs that need WebCodecs
+      # skip themselves on the engines without it.
+      - name: Install E2E deps + browsers
         working-directory: e2e
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit firefox
 
       # The sync/calibration DSP, unit tested without a browser. Runs in milliseconds and is the only
       # thing that catches a silent signal bug — the kind that yields a client which connects, plays,
@@ -141,9 +163,9 @@ jobs:
 
       # playwright.config.js auto-boots ../target/release/newfoundsync
       # (--headless --insecure-http --capture web) and tears it down after.
-      - name: Browser E2E (chromium)
+      - name: Browser E2E (chromium, webkit, firefox)
         working-directory: e2e
-        run: npx playwright test --project=chromium
+        run: npx playwright test
 
       - name: Upload Playwright report on failure
         if: ${{ failure() }}
@@ -183,8 +205,9 @@ jobs:
             build-essential pkg-config libopus-dev libasound2-dev libpulse-dev \
             cmake nasm git g++ libclang-dev libpipewire-0.3-dev libvpx-dev
 
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Installs exactly what rust-toolchain.toml pins (rustup is preinstalled on every runner).
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -201,16 +224,16 @@ jobs:
       # bindings with llvm18, this runner with whatever libclang ubuntu-latest ships (21 on 26.04).
       # That difference is what broke this job once -- the bindgen env-libvpx-sys pinned could not
       # read libclang 21 -- and is why the crate is vendored (third_party/env-libvpx-sys).
-      - name: cargo check (linux-hw-encode + vp9-bindgen — what the Flatpak builds)
-        run: cargo check -p newfoundsync --features linux-hw-encode,vp9-bindgen
+      - name: cargo clippy (linux-hw-encode + vp9-bindgen — what the Flatpak builds)
+        run: cargo clippy -p newfoundsync --features linux-hw-encode,vp9-bindgen -- -D clippy::undocumented_unsafe_blocks
 
       # The encoder WITHOUT the GUI: a headless build with video is not an artifact, but it is a
       # distinct cfg combination (this was its own `encoder-check` job; same deps, so it rides here).
-      - name: cargo check (headless + video-encode-source)
-        run: cargo check -p newfoundsync --no-default-features --features video-encode-source
+      - name: cargo clippy (headless + video-encode-source)
+        run: cargo clippy -p newfoundsync --no-default-features --features video-encode-source -- -D clippy::undocumented_unsafe_blocks
 
   shipped-macos:
-    name: cargo check the SHIPPED macOS config
+    name: cargo test + clippy the SHIPPED macOS config
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -221,8 +244,9 @@ jobs:
       - name: Install system deps
         run: brew install opus libvpx pkg-config
 
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Installs exactly what rust-toolchain.toml pins (rustup is preinstalled on every runner).
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -230,17 +254,57 @@ jobs:
           key: shipped-macos
 
       # Compiles capture_mac.rs (ScreenCaptureKit) and the CoreAudio taps. Cannot RUN capture in CI —
-      # Screen Recording is a TCC permission with no headless grant — so this is a compile gate only,
-      # which is precisely the class of bug that got through.
+      # Screen Recording is a TCC permission with no headless grant — but the unit tests (the macOS
+      # sessions helpers and everything cross-platform) do run, which a check-only job never did.
       #
       # Exactly the release .pkg's features first: a gating bug that only shows WITHOUT vp9 would
       # pass a superset check.
-      - name: cargo check (mac-capture — what the .pkg builds)
-        run: cargo check -p newfoundsync --features mac-capture
+      - name: cargo test (mac-capture — what the .pkg builds)
+        run: cargo test -p newfoundsync --features mac-capture
+
+      - name: cargo clippy (mac-capture)
+        run: cargo clippy -p newfoundsync --all-targets --features mac-capture -- -D clippy::undocumented_unsafe_blocks
 
       # Then with VP9, which earlier .pkgs shipped (libvpx 1.13.1 built into ~/.local, VPX_VERSION
       # pinned), so the vp9 module keeps compiling on macOS. vp9-bindgen, not vp9: Homebrew's
       # libvpx is newer than the crate's pre-generated bindings (which stop at 1.13.0), so the plain
       # feature panics in the build script here.
-      - name: cargo check (mac-capture + vp9-bindgen)
-        run: cargo check -p newfoundsync --features mac-capture,vp9-bindgen
+      - name: cargo clippy (mac-capture + vp9-bindgen)
+        run: cargo clippy -p newfoundsync --features mac-capture,vp9-bindgen -- -D clippy::undocumented_unsafe_blocks
+
+  # Known-vulnerable crates (RustSec advisories) in Cargo.lock. The server is an HTTPS/WebSocket
+  # service on the LAN built on rustls/ring/axum, so this is the cheap way to hear about a CVE in one
+  # of them. Advisories only: licences and bans are not checked (yet). Exceptions, each with a
+  # reason, go in deny.toml.
+  advisories:
+    name: cargo deny (RustSec advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
+
+  # The Android TV app ships with every release, so it must at least build. Plain SDK tools via
+  # android/build.sh (no Gradle). Signed with a THROWAWAY key made on the runner -- the real key never
+  # leaves the release machine -- and the APK is not uploaded: this is a compile gate, not a release.
+  android:
+    name: build the Android TV app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # The runner image carries an Android SDK, but not necessarily these exact versions.
+      - name: Android build-tools 35.0.0 + platform 35
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" "platforms;android-35" > /dev/null
+
+      - name: android/build.sh
+        env:
+          NFS_TV_KEYSTORE: ${{ runner.temp }}/ci-throwaway.keystore
+        run: ANDROID_SDK_ROOT="$ANDROID_HOME" sh android/build.sh

@@ -80,9 +80,12 @@ modules:
     buildsystem: simple
     build-commands:
       # The 24.08 rust-stable SDK extension is rustc 1.89, but eframe 0.34.3 needs rustc 1.92, so
-      # bootstrap a current stable toolchain with rustup instead. (curl ships in the Freedesktop SDK.)
+      # bootstrap rustup instead (curl ships in the Freedesktop SDK) -- with NO default toolchain, then
+      # install exactly the one rust-toolchain.toml pins, so a release build does not drift with
+      # upstream stable.
       - curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o rustup-init.sh
-      - sh rustup-init.sh -y --profile minimal --default-toolchain stable --no-modify-path
+      - sh rustup-init.sh -y --profile minimal --default-toolchain none --no-modify-path
+      - $CARGO_HOME/bin/rustup toolchain install
       # GUI + Linux capture + hardware AV1. `linux-hw-encode` implies linux-capture and its
       # source-built SVT-AV1 fallback. The FFmpeg module above provides VA-API (AMD/Intel) and
       # NVENC (NVIDIA Ada+) at runtime; Auto uses either supported host encoder, otherwise CPU.

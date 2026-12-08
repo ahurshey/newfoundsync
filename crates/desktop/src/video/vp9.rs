@@ -39,6 +39,12 @@ impl Vp9Encoder {
         if w % 2 != 0 || h % 2 != 0 {
             bail!("dimensions must be even ({width}x{height})");
         }
+        // SAFETY: libvpx FFI. Each MaybeUninit is assume_init'd only after the C call that fills it
+        // reported success (see the long note below). `ctx` and `img` are then MOVED into the
+        // struct, which is sound because neither holds a pointer to itself: the encoder copies the
+        // config into its own private state at init (so the stack `cfg` may die), and `img` only
+        // points at the heap buffer vpx_img_alloc made. On the one failure after init, the context
+        // is destroyed before returning; on success Drop frees both exactly once.
         unsafe {
             let iface = vpx_codec_vp9_cx();
             // libvpx FILLS each of these structs; we only supply the memory. `std::mem::zeroed()`
@@ -123,6 +129,10 @@ impl Vp9Encoder {
         bgra_to_i420(
             bgra, self.width, self.height, self.cw, self.ch, &mut self.y, &mut self.u, &mut self.v,
         );
+        // SAFETY: `img` was allocated by vpx_img_alloc for exactly width x height I420, so each
+        // plane has room for the rows `copy_plane` writes (see its contract), and our y/u/v Vecs
+        // were sized w*h and cw*ch in `new`. Packets from vpx_codec_get_cx_data stay valid until the
+        // next encode call, and their bytes are copied out before then.
         unsafe {
             // Copy our tightly-packed planes into libvpx's (strided) image buffers.
             copy_plane(self.img.planes[0], self.img.stride[0], &self.y, self.width, self.height);
@@ -175,6 +185,12 @@ impl Vp9Encoder {
 }
 
 /// Copy a tightly-packed plane (`w` bytes/row) into a libvpx destination of `stride` bytes/row.
+///
+/// # Safety
+///
+/// `dst` must be valid for writes of `h` rows of `stride` bytes with `stride >= w`, and must not
+/// overlap `src`; `src` must hold at least `w * h` bytes (the slice index panics otherwise, but the
+/// copy of the LAST row is only bounded by that length).
 unsafe fn copy_plane(dst: *mut u8, stride: c_int, src: &[u8], w: usize, h: usize) {
     let stride = stride as usize;
     for row in 0..h {
@@ -184,6 +200,7 @@ unsafe fn copy_plane(dst: *mut u8, stride: c_int, src: &[u8], w: usize, h: usize
 
 impl Drop for Vp9Encoder {
     fn drop(&mut self) {
+        // SAFETY: both were initialised in `new` and are freed exactly once, here.
         unsafe {
             vpx_img_free(&mut self.img);
             vpx_codec_destroy(&mut self.ctx);

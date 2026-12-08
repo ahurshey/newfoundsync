@@ -148,8 +148,12 @@ fn main() -> Result<()> {
     // build wrote it, or someone edited the file) is ignored in favour of the default — a stale
     // settings file must never stop the server from starting.
     let codec = match &cli.codec {
-        Some(c) => CodecKind::parse(c).ok_or_else(|| anyhow!("unknown codec '{c}' (use opus or pcm)"))?,
-        None => settings::get("codec").and_then(|c| CodecKind::parse(&c)).unwrap_or(CodecKind::Opus),
+        Some(c) => {
+            CodecKind::parse(c).ok_or_else(|| anyhow!("unknown codec '{c}' (use opus or pcm)"))?
+        }
+        None => {
+            settings::get("codec").and_then(|c| CodecKind::parse(&c)).unwrap_or(CodecKind::Opus)
+        }
     };
     let bitrate = cli
         .bitrate
@@ -157,7 +161,8 @@ fn main() -> Result<()> {
         .unwrap_or(config::DEFAULT_BITRATE_BPS);
     let encoder_arg = cli.encoder.clone().unwrap_or_default();
     let encoder = match &cli.encoder {
-        Some(e) => EncoderBackend::parse(e).ok_or_else(|| anyhow!("unknown encoder '{e}' (use av1 or vp9)"))?,
+        Some(e) => EncoderBackend::parse(e)
+            .ok_or_else(|| anyhow!("unknown encoder '{e}' (use av1 or vp9)"))?,
         None => settings::get("video_encoder")
             .and_then(|e| EncoderBackend::parse(&e))
             .unwrap_or(EncoderBackend::Av1),
@@ -187,15 +192,14 @@ fn main() -> Result<()> {
         "sink" => cfg!(target_os = "linux"),
         _ => false,
     });
-    let capture_arg = cli.capture.clone().or(saved_capture).unwrap_or_else(|| "allapps".to_string());
+    let capture_arg =
+        cli.capture.clone().or(saved_capture).unwrap_or_else(|| "allapps".to_string());
     let capture_source = match capture_arg.as_str() {
         "allapps" | "exclude" | "all" => CaptureSource::AllExceptSelf,
         "system" => CaptureSource::System,
         "web" | "uplink" | "cast" => CaptureSource::WebUplink,
         "app" => CaptureSource::App {
-            pid: cli
-                .app_pid
-                .ok_or_else(|| anyhow!("--capture app requires --app-pid <PID>"))?,
+            pid: cli.app_pid.ok_or_else(|| anyhow!("--capture app requires --app-pid <PID>"))?,
         },
         // Refused up front on other platforms, where there is no sound server to host the device:
         // accepting it would start a server whose only source can never produce a frame.
@@ -207,7 +211,9 @@ fn main() -> Result<()> {
             }
             CaptureSource::VirtualSink
         }
-        other => return Err(anyhow!("unknown capture '{other}' (use allapps|system|app|sink|web)")),
+        other => {
+            return Err(anyhow!("unknown capture '{other}' (use allapps|system|app|sink|web)"))
+        }
     };
     if cli.silent && !cfg!(target_os = "macos") {
         return Err(anyhow!(
@@ -230,7 +236,11 @@ fn main() -> Result<()> {
         // The web-uplink exception is real, not a courtesy: the relay is deliberately not gated at
         // all (media.rs computes `video_on` as `opts.video.is_some()` for a web uplink), because a
         // cast carries the browser's own encoded frames and needs no local capture.
-        #[cfg(not(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture"))))]
+        #[cfg(not(any(
+            target_os = "windows",
+            all(target_os = "linux", feature = "linux-capture"),
+            all(target_os = "macos", feature = "mac-capture")
+        )))]
         if !matches!(capture_source, CaptureSource::WebUplink) {
             return Err(anyhow!(
                 "--video captures this machine's screen, and this build has no capture backend \n                 for it. On Linux rebuild with --features linux-capture, on macOS --features mac-capture (needs a desktop \n                 session with an xdg-desktop-portal backend). Otherwise relay a browser's cast: \n                 `--capture web --video` (both flags -- `--capture web` alone relays audio only)."
@@ -350,9 +360,8 @@ fn run_headless(
         encode_device,
     })?;
 
-    let host = net::primary_lan_ipv4()
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "<this-pc>".to_string());
+    let host =
+        net::primary_lan_ipv4().map(|ip| ip.to_string()).unwrap_or_else(|| "<this-pc>".to_string());
     let scheme = if use_tls { "https" } else { "http" };
     println!(
         "Newfoundsync '{}' serving — open  {}://{}:{}  in a browser on the LAN.",
@@ -384,7 +393,15 @@ fn run_headless(
     let runtime = tokio::runtime::Runtime::new()?;
     // The Android TV app's plain-HTTP port (search + sound-only fallback), next to the main one.
     let tv_addr = SocketAddr::from(([0, 0, 0, 0], webserver::tv_port(port)));
-    runtime.block_on(webserver::run(state_rx, clients, clients_reg, cast, addr, use_tls, Some(tv_addr)))?;
+    runtime.block_on(webserver::run(
+        state_rx,
+        clients,
+        clients_reg,
+        cast,
+        addr,
+        use_tls,
+        Some(tv_addr),
+    ))?;
     Ok(())
 }
 

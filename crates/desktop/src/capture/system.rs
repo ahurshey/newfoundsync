@@ -46,7 +46,13 @@ impl Resampler {
 
     /// Feed one stereo input sample; emit interpolated 48 kHz samples into `acc`
     /// (interleaved L,R i16), flushing a full frame to `on_frame` each 20 ms.
-    pub(super) fn push<F: FnMut(&[i16])>(&mut self, l: f32, r: f32, acc: &mut Vec<i16>, on_frame: &mut F) {
+    pub(super) fn push<F: FnMut(&[i16])>(
+        &mut self,
+        l: f32,
+        r: f32,
+        acc: &mut Vec<i16>,
+        on_frame: &mut F,
+    ) {
         if !self.have_prev {
             self.prev_l = l;
             self.prev_r = r;
@@ -130,12 +136,7 @@ impl SystemCapture {
             "system loopback capture started"
         );
 
-        Ok(SystemCapture {
-            _stream: stream,
-            device_name,
-            source_rate,
-            source_channels,
-        })
+        Ok(SystemCapture { _stream: stream, device_name, source_rate, source_channels })
     }
 }
 
@@ -147,22 +148,17 @@ impl SystemCapture {
 ///   default sink's monitor). NEVER the microphone — errors if no monitor exists.
 /// - **Other:** the default input device (no system loopback in v1).
 #[cfg(target_os = "windows")]
-fn pick_capture_device(
-    host: &cpal::Host,
-) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+fn pick_capture_device(host: &cpal::Host) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     let device = host
         .default_output_device()
         .ok_or_else(|| anyhow!("no default audio output device to capture"))?;
-    let cfg = device
-        .default_output_config()
-        .context("query default output (mix) format for loopback")?;
+    let cfg =
+        device.default_output_config().context("query default output (mix) format for loopback")?;
     Ok((device, cfg))
 }
 
 #[cfg(target_os = "linux")]
-fn pick_capture_device(
-    host: &cpal::Host,
-) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+fn pick_capture_device(host: &cpal::Host) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     // Capture the SYSTEM OUTPUT via its PulseAudio/PipeWire `.monitor` source only. We must NEVER
     // fall back to the default input device — that's the microphone, and silently broadcasting it
     // would be a privacy leak. Prefer the *default sink's* monitor (the active output), matched
@@ -173,14 +169,12 @@ fn pick_capture_device(
         .as_ref()
         .and_then(|sink| {
             let want = format!("{sink}.monitor");
-            host.input_devices()
-                .ok()
-                .and_then(|mut it| it.find(|d| d.to_string() == want))
+            host.input_devices().ok().and_then(|mut it| it.find(|d| d.to_string() == want))
         })
         .or_else(|| {
-            host.input_devices().ok().and_then(|mut it| {
-                it.find(|d| d.to_string().to_lowercase().ends_with(".monitor"))
-            })
+            host.input_devices()
+                .ok()
+                .and_then(|mut it| it.find(|d| d.to_string().to_lowercase().ends_with(".monitor")))
         })
         .ok_or_else(|| {
             anyhow!(
@@ -189,9 +183,7 @@ fn pick_capture_device(
                  (sound settings, or `pactl`), or use `--capture web` to relay a browser cast."
             )
         })?;
-    let cfg = device
-        .default_input_config()
-        .context("query monitor input format")?;
+    let cfg = device.default_input_config().context("query monitor input format")?;
     Ok((device, cfg))
 }
 
@@ -212,9 +204,7 @@ fn pick_capture_device(
 /// for "system audio" would broadcast the room to the LAN — the same privacy bug fixed on Linux in
 /// the branch above. If no output device can be opened we refuse and explain.
 #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-fn pick_capture_device(
-    host: &cpal::Host,
-) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
+fn pick_capture_device(host: &cpal::Host) -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
     use cpal::traits::DeviceTrait as _;
 
     if let Some(device) = host.default_output_device() {
@@ -249,9 +239,7 @@ fn pick_capture_device(
             )
         })?;
     tracing::info!("[capture] macOS virtual loopback device: {device}");
-    let cfg = device
-        .default_input_config()
-        .context("query loopback input format")?;
+    let cfg = device.default_input_config().context("query loopback input format")?;
     Ok((device, cfg))
 }
 
@@ -292,9 +280,6 @@ mod tests {
             rs.push(s, s, &mut acc, &mut sink);
         }
         // ~48000 output stereo samples for ~44100 input; allow generous slack.
-        assert!(
-            count > 45_000 && count < 49_000,
-            "expected ~48000 output samples, got {count}"
-        );
+        assert!(count > 45_000 && count < 49_000, "expected ~48000 output samples, got {count}");
     }
 }

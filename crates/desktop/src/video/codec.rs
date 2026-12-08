@@ -17,7 +17,9 @@
 use anyhow::{Context, Result};
 use rayon::prelude::*;
 
-use shiguredo_svt_av1::{ColorFormat, EncodeOptions, Encoder as SvtAv1Enc, EncoderConfig, FrameData, RcMode};
+use shiguredo_svt_av1::{
+    ColorFormat, EncodeOptions, Encoder as SvtAv1Enc, EncoderConfig, FrameData, RcMode,
+};
 use std::num::NonZeroUsize;
 
 use newfoundsync_core::video::{EncodeDevice, EncoderBackend};
@@ -30,8 +32,8 @@ pub struct Av1Encoder {
     enc: SvtAv1Enc,
     width: usize,
     height: usize,
-    cw: usize, // chroma plane width  = ceil(width / 2)
-    ch: usize, // chroma plane height = ceil(height / 2)
+    cw: usize,  // chroma plane width  = ceil(width / 2)
+    ch: usize,  // chroma plane height = ceil(height / 2)
     y: Vec<u8>, // reused I420 scratch planes (tightly packed, no stride)
     u: Vec<u8>,
     v: Vec<u8>,
@@ -76,7 +78,14 @@ impl Av1Encoder {
     pub fn encode_bgra(&mut self, bgra: &[u8]) -> Result<Vec<u8>> {
         debug_assert_eq!(bgra.len(), self.width * self.height * 4);
         bgra_to_i420(
-            bgra, self.width, self.height, self.cw, self.ch, &mut self.y, &mut self.u, &mut self.v,
+            bgra,
+            self.width,
+            self.height,
+            self.cw,
+            self.ch,
+            &mut self.y,
+            &mut self.u,
+            &mut self.v,
         );
         let force_keyframe = std::mem::take(&mut self.pending_key);
         self.enc
@@ -124,11 +133,8 @@ pub(crate) fn bgra_to_i420(
         }
     });
     // Chroma planes: one task per output row (each covers a 2×2 input block), edge-clamped.
-    u_plane
-        .par_chunks_mut(cw)
-        .zip(v_plane.par_chunks_mut(cw))
-        .enumerate()
-        .for_each(|(cy, (urow, vrow))| {
+    u_plane.par_chunks_mut(cw).zip(v_plane.par_chunks_mut(cw)).enumerate().for_each(
+        |(cy, (urow, vrow))| {
             for cx in 0..cw {
                 let (mut sr, mut sg, mut sb, mut n) = (0i32, 0i32, 0i32, 0i32);
                 for dy in 0..2 {
@@ -148,7 +154,8 @@ pub(crate) fn bgra_to_i420(
                 urow[cx] = (((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
                 vrow[cx] = (((112 * r - 94 * g - 18 * b + 128) >> 8) + 128).clamp(0, 255) as u8;
             }
-        });
+        },
+    );
 }
 
 /// The active video encoder — software AV1 (SVT-AV1) or, on Windows, GPU hardware via
@@ -224,7 +231,9 @@ impl VideoEncoder {
                          video off",
                     );
                 }
-                Err(e) => tracing::info!("video: no GPU AV1 encoder ({e:#}); using software SVT-AV1"),
+                Err(e) => {
+                    tracing::info!("video: no GPU AV1 encoder ({e:#}); using software SVT-AV1")
+                }
             }
         }
         #[cfg(all(target_os = "linux", feature = "linux-hw-encode"))]
@@ -246,7 +255,9 @@ impl VideoEncoder {
                          video off",
                     );
                 }
-                Err(e) => tracing::info!("video: no GPU AV1 encoder ({e:#}); using software SVT-AV1"),
+                Err(e) => {
+                    tracing::info!("video: no GPU AV1 encoder ({e:#}); using software SVT-AV1")
+                }
             }
         }
         // Linux hardware encode is deliberately feature-gated: the normal Flatpak and headless

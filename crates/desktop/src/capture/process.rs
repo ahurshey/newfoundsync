@@ -21,7 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use windows::core::{implement, Interface, Ref, IUnknown};
+use windows::core::{implement, IUnknown, Interface, Ref};
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Media::Audio::{
     ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
@@ -62,9 +62,7 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivateHandler_Impl {
             let mut iface: Option<IUnknown> = None;
             op.GetActivateResult(&mut hr, &mut iface)?;
             hr.ok()?;
-            iface
-                .ok_or_else(|| windows::core::Error::from(E_POINTER))?
-                .cast::<IAudioClient>()
+            iface.ok_or_else(|| windows::core::Error::from(E_POINTER))?.cast::<IAudioClient>()
         })();
         let (lock, cv) = &*self.slot;
         // This runs inside a COM callback invoked across the C ABI — never let a
@@ -118,10 +116,7 @@ impl ProcessCapture {
             .context("spawn process-capture thread")?;
 
         match rx.recv_timeout(Duration::from_secs(6)) {
-            Ok(Ok(())) => Ok(ProcessCapture {
-                stop,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok(ProcessCapture { stop, thread: Some(thread) }),
             Ok(Err(e)) => {
                 stop.store(true, Ordering::Relaxed);
                 let _ = thread.join();
@@ -158,10 +153,8 @@ unsafe fn activate(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         ..Default::default()
     };
-    params.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-        TargetProcessId: pid,
-        ProcessLoopbackMode: mode,
-    };
+    params.Anonymous.ProcessLoopbackParams =
+        AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: mode };
 
     // PROPVARIANT carrying the activation params as a VT_BLOB pointing at our
     // stack `params`. `PROPVARIANT` has a Drop that runs `PropVariantClear`,
@@ -297,10 +290,7 @@ fn run<F>(
                 let mut data: *mut u8 = std::ptr::null_mut();
                 let mut nframes = 0u32;
                 let mut flags = 0u32;
-                if capture
-                    .GetBuffer(&mut data, &mut nframes, &mut flags, None, None)
-                    .is_err()
-                {
+                if capture.GetBuffer(&mut data, &mut nframes, &mut flags, None, None).is_err() {
                     break;
                 }
                 let silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0;

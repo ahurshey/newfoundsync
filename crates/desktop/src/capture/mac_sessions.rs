@@ -87,10 +87,20 @@ fn process_objects() -> Vec<Proc> {
     let sys = kAudioObjectSystemObject as AudioObjectID;
     let mut size: u32 = 0;
     // SAFETY: `a` and `size` are live locals; the call only reads the address and writes `size`.
-    let st = unsafe { AudioObjectGetPropertyDataSize(sys, NonNull::from(&a), 0, std::ptr::null(), NonNull::from(&mut size)) };
+    let st = unsafe {
+        AudioObjectGetPropertyDataSize(
+            sys,
+            NonNull::from(&a),
+            0,
+            std::ptr::null(),
+            NonNull::from(&mut size),
+        )
+    };
     if st != 0 || size == 0 {
         if st != 0 {
-            tracing::warn!("could not list audio processes (OSStatus {st}); process taps need macOS 14.2+");
+            tracing::warn!(
+                "could not list audio processes (OSStatus {st}); process taps need macOS 14.2+"
+            );
         }
         return Vec::new();
     }
@@ -125,7 +135,8 @@ fn process_objects() -> Vec<Proc> {
             if pid <= 0 {
                 return None;
             }
-            let playing = get_prop::<u32>(object, kAudioProcessPropertyIsRunningOutput).unwrap_or(0) != 0;
+            let playing =
+                get_prop::<u32>(object, kAudioProcessPropertyIsRunningOutput).unwrap_or(0) != 0;
             Some(Proc { object, pid, owner: owner_of(pid), playing })
         })
         .collect()
@@ -156,7 +167,9 @@ pub fn list_sources(exclude_pid: u32) -> Vec<AudioApp> {
         };
         out.push((playing, AudioApp { pid: owner as u32, name, exe: path, hwnd: None }));
     }
-    out.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase())));
+    out.sort_by(|a, b| {
+        b.0.cmp(&a.0).then_with(|| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()))
+    });
     out.into_iter()
         .map(|(playing, mut a)| {
             if playing {
@@ -178,7 +191,10 @@ pub fn tap_objects_for(pid: u32) -> Result<(Vec<AudioObjectID>, String)> {
         .map(|p| p.object)
         .collect();
     let name = exe_path(pid as i32)
-        .and_then(|p| app_name(&p).or_else(|| Path::new(&p).file_name().map(|f| f.to_string_lossy().into_owned())))
+        .and_then(|p| {
+            app_name(&p)
+                .or_else(|| Path::new(&p).file_name().map(|f| f.to_string_lossy().into_owned()))
+        })
         .unwrap_or_else(|| format!("PID {pid}"));
     if ids.is_empty() {
         bail!("{name} has not opened audio yet. Start playback in it, then pick it again.");
@@ -211,7 +227,10 @@ mod tests {
             app_name("/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper").as_deref(),
             Some("Google Chrome")
         );
-        assert_eq!(app_name("/System/Applications/Music.app/Contents/MacOS/Music").as_deref(), Some("Music"));
+        assert_eq!(
+            app_name("/System/Applications/Music.app/Contents/MacOS/Music").as_deref(),
+            Some("Music")
+        );
         assert_eq!(app_name("/usr/libexec/coreaudiod"), None);
     }
 }

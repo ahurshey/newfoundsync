@@ -12,11 +12,11 @@
 /// These paths are relative to this package (cargo runs a build script with cwd = the package root).
 /// Cargo scans directories recursively, so naming a directory covers every file under it.
 const BINARY_INPUTS: &[&str] = &[
-    "src",              // this crate
-    "web",              // the client, embedded via include_str!
-    "Cargo.toml",       // features / deps
-    "../core",          // the workspace's other crate
-    "../../Cargo.lock", // dependency versions
+    "src",               // this crate
+    "web",               // the client, embedded via include_str!
+    "Cargo.toml",        // features / deps
+    "../core",           // the workspace's other crate
+    "../../Cargo.lock",  // dependency versions
     "../../third_party", // vendored dependencies, compiled from here rather than from crates.io
 ];
 
@@ -93,11 +93,8 @@ fn main() {
     #[cfg(target_os = "windows")]
     {
         let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let ico = std::path::Path::new(&manifest)
-            .join("..")
-            .join("..")
-            .join("branding")
-            .join("icon.ico");
+        let ico =
+            std::path::Path::new(&manifest).join("..").join("..").join("branding").join("icon.ico");
         println!("cargo:rerun-if-changed={}", ico.display());
         if ico.exists() {
             let mut res = winresource::WindowsResource::new();

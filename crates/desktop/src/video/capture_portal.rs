@@ -121,7 +121,9 @@ impl ScreenCapture {
         // upstream of here is built to tolerate it; failing after a generous timeout keeps the rest
         // of the server alive and audio-only, which is strictly better than dead.
         match ready_rx.recv_timeout(CONSENT_TIMEOUT) {
-            Ok(Ok(())) => Ok(ScreenCapture { closed, slot, quit: Some(quit_tx), thread: Some(thread) }),
+            Ok(Ok(())) => {
+                Ok(ScreenCapture { closed, slot, quit: Some(quit_tx), thread: Some(thread) })
+            }
             Ok(Err(e)) => bail!("{e}"),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 bail!("portal capture thread died during setup")
@@ -298,8 +300,8 @@ fn run_capture(
         .map_err(|e| anyhow!("register pw listener: {e}"))?;
 
     let mut params = format_params();
-    let mut pods = [spa::pod::Pod::from_bytes(&params)
-        .ok_or_else(|| anyhow!("build the EnumFormat pod"))?];
+    let mut pods =
+        [spa::pod::Pod::from_bytes(&params).ok_or_else(|| anyhow!("build the EnumFormat pod"))?];
     stream
         .connect(
             spa::utils::Direction::Input,
@@ -394,8 +396,10 @@ async fn open_portal() -> Result<(u32, std::os::fd::OwnedFd)> {
         )
     })?;
     let session = proxy.create_session(Default::default()).await.map_err(|e| {
-        anyhow!("the desktop portal refused a ScreenCast session ({e}) — is xdg-desktop-portal-kde \
-                 (or -gnome, matching your desktop) installed?")
+        anyhow!(
+            "the desktop portal refused a ScreenCast session ({e}) — is xdg-desktop-portal-kde \
+                 (or -gnome, matching your desktop) installed?"
+        )
     })?;
     // Reuse a previously granted share, if we have one. This is what stops the picker appearing on
     // every single start: with a valid token and PersistMode::ExplicitlyRevoked the portal replays
@@ -426,7 +430,9 @@ async fn open_portal() -> Result<(u32, std::os::fd::OwnedFd)> {
         .map_err(|e| anyhow!("portal Start failed: {e}"))?
         .response()
         .map_err(|e| {
-            anyhow!("screen sharing was not granted ({e}) — the portal dialog was dismissed or denied")
+            anyhow!(
+                "screen sharing was not granted ({e}) — the portal dialog was dismissed or denied"
+            )
         })?;
     // The token ROTATES on every Start: the portal hands back a new one and invalidates whatever we
     // sent. Failing to re-save it is a silent regression -- capture keeps working today and the

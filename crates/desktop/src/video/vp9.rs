@@ -57,7 +57,8 @@ impl Vp9Encoder {
             // MaybeUninit::zeroed hands C the same zeroed memory without asserting that the bytes
             // are a valid Rust value, and assume_init() is only reached after C has initialised it.
             let mut cfg = MaybeUninit::<vpx_codec_enc_cfg_t>::zeroed();
-            if vpx_codec_enc_config_default(iface, cfg.as_mut_ptr(), 0) != vpx_codec_err_t::VPX_CODEC_OK
+            if vpx_codec_enc_config_default(iface, cfg.as_mut_ptr(), 0)
+                != vpx_codec_err_t::VPX_CODEC_OK
             {
                 bail!("vpx_codec_enc_config_default(vp9) failed");
             }
@@ -72,10 +73,8 @@ impl Vp9Encoder {
             cfg.g_error_resilient = 0;
             cfg.kf_mode = vpx_kf_mode::VPX_KF_AUTO;
             cfg.kf_max_dist = (fps.max(1) * 2) as u32; // ~2s GOP so joiners recover
-            cfg.g_threads = std::thread::available_parallelism()
-                .map(|n| n.get())
-                .unwrap_or(4)
-                .min(16) as u32;
+            cfg.g_threads =
+                std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16) as u32;
 
             // Same reasoning as `cfg` above — vpx_codec_enc_init_ver writes every field.
             let mut ctx = MaybeUninit::<vpx_codec_ctx_t>::zeroed();
@@ -91,10 +90,22 @@ impl Vp9Encoder {
             }
             let mut ctx = ctx.assume_init();
             // Realtime / low-latency controls (same as WebRTC's VP9 path).
-            vpx_codec_control_(&mut ctx, vp8e_enc_control_id::VP8E_SET_CPUUSED as c_int, 7 as c_int);
-            vpx_codec_control_(&mut ctx, vp8e_enc_control_id::VP8E_SET_ENABLEAUTOALTREF as c_int, 0 as c_int);
+            vpx_codec_control_(
+                &mut ctx,
+                vp8e_enc_control_id::VP8E_SET_CPUUSED as c_int,
+                7 as c_int,
+            );
+            vpx_codec_control_(
+                &mut ctx,
+                vp8e_enc_control_id::VP8E_SET_ENABLEAUTOALTREF as c_int,
+                0 as c_int,
+            );
             vpx_codec_control_(&mut ctx, vp8e_enc_control_id::VP9E_SET_ROW_MT as c_int, 1 as c_int);
-            vpx_codec_control_(&mut ctx, vp8e_enc_control_id::VP9E_SET_TILE_COLUMNS as c_int, 1 as c_int);
+            vpx_codec_control_(
+                &mut ctx,
+                vp8e_enc_control_id::VP9E_SET_TILE_COLUMNS as c_int,
+                1 as c_int,
+            );
 
             // …and again for the image: vpx_img_alloc populates it.
             let mut img = MaybeUninit::<vpx_image_t>::zeroed();
@@ -127,7 +138,14 @@ impl Vp9Encoder {
     pub fn encode_bgra(&mut self, bgra: &[u8]) -> Result<Vec<u8>> {
         debug_assert_eq!(bgra.len(), self.width * self.height * 4);
         bgra_to_i420(
-            bgra, self.width, self.height, self.cw, self.ch, &mut self.y, &mut self.u, &mut self.v,
+            bgra,
+            self.width,
+            self.height,
+            self.cw,
+            self.ch,
+            &mut self.y,
+            &mut self.u,
+            &mut self.v,
         );
         // SAFETY: `img` was allocated by vpx_img_alloc for exactly width x height I420, so each
         // plane has room for the rows `copy_plane` writes (see its contract), and our y/u/v Vecs

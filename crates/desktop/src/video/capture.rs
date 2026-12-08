@@ -60,12 +60,7 @@ impl GraphicsCaptureApiHandler for Handler {
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         let CaptureInit { slot, closed } = ctx.flags;
-        Ok(Handler {
-            slot,
-            scratch: Vec::new(),
-            first_frame_logged: false,
-            closed,
-        })
+        Ok(Handler { slot, scratch: Vec::new(), first_frame_logged: false, closed })
     }
 
     fn on_frame_arrived(
@@ -86,12 +81,7 @@ impl GraphicsCaptureApiHandler for Handler {
         let fb = frame.buffer()?;
         let bgra = fb.as_nopadding_buffer(&mut self.scratch);
         if let Ok(mut guard) = self.slot.lock() {
-            *guard = Some(CapturedFrame {
-                width: w,
-                height: h,
-                bgra: bgra.to_vec(),
-                captured_ns,
-            });
+            *guard = Some(CapturedFrame { width: w, height: h, bgra: bgra.to_vec(), captured_ns });
         }
         Ok(())
     }
@@ -150,13 +140,18 @@ impl ScreenCapture {
         let raw = hwnd as *mut std::ffi::c_void;
         // The window may have closed between the picker refresh and Apply — fail clearly.
         if !Window::from_raw_hwnd(raw).is_valid() {
-            anyhow::bail!("the selected window is no longer open — pick it again or share the whole screen");
+            anyhow::bail!(
+                "the selected window is no longer open — pick it again or share the whole screen"
+            );
         }
         // CRITICAL: a monitor is re-presented every vsync (WGC fires continuously), but a single
         // window only fires FrameArrived when the compositor re-presents THAT window — so an
         // occluded/minimized window delivers ZERO frames. A custom minimum update interval makes
         // WGC sample it on a timer regardless of whether it's repainting.
-        match Self::start_window_inner(raw, MinimumUpdateIntervalSettings::Custom(Duration::from_millis(16))) {
+        match Self::start_window_inner(
+            raw,
+            MinimumUpdateIntervalSettings::Custom(Duration::from_millis(16)),
+        ) {
             Ok(c) => Ok(c),
             Err(e) => {
                 tracing::warn!("window capture with a timed update interval failed ({e:#}); retrying with the default interval");

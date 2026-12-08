@@ -17,15 +17,14 @@ use windows::core::{Interface, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Media::Audio::{
-    eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionEnumerator,
+    IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
@@ -160,10 +159,7 @@ fn enumerate_sessions(exclude_pid: u32) -> Vec<AudioApp> {
 
 /// List visible top-level windows with a title (for "share this window/app").
 fn enumerate_windows(exclude_pid: u32) -> Vec<AudioApp> {
-    let mut ctx = EnumCtx {
-        exclude_pid,
-        out: Vec::new(),
-    };
+    let mut ctx = EnumCtx { exclude_pid, out: Vec::new() };
     // SAFETY: EnumWindows calls `enum_proc` synchronously, before returning, so the `&mut ctx`
     // smuggled through LPARAM is live and exclusively ours for every callback.
     unsafe {

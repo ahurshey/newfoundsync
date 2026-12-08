@@ -109,10 +109,12 @@ impl TapCapture {
                     CATapDescription::alloc(),
                     &id_array(ids),
                 ),
-                TapTarget::AllExcept(ids) => CATapDescription::initStereoGlobalTapButExcludeProcesses(
-                    CATapDescription::alloc(),
-                    &id_array(ids),
-                ),
+                TapTarget::AllExcept(ids) => {
+                    CATapDescription::initStereoGlobalTapButExcludeProcesses(
+                        CATapDescription::alloc(),
+                        &id_array(ids),
+                    )
+                }
             }
         };
         // SAFETY: plain property setters on a live, initialised CATapDescription we own; the NSString
@@ -120,7 +122,11 @@ impl TapCapture {
         unsafe {
             desc.setName(&NSString::from_str(&format!("Newfoundsync tap {pid}.{n}")));
             desc.setPrivate(true);
-            desc.setMuteBehavior(if silent { CATapMuteBehavior::Muted } else { CATapMuteBehavior::Unmuted });
+            desc.setMuteBehavior(if silent {
+                CATapMuteBehavior::Muted
+            } else {
+                CATapMuteBehavior::Unmuted
+            });
         }
         let mut tap: AudioObjectID = 0;
         // SAFETY: `desc` is a valid description and `tap` a valid out-pointer for one AudioObjectID.
@@ -160,11 +166,13 @@ impl TapCapture {
             Err(e) => return Err(cleanup_tap(e)),
         };
         let agg_uid = format!("ca.newfoundsync.tap.{pid}.{n}");
-        let props = aggregate_properties(&tap_uid, &out_uid, &agg_uid, &format!("Newfoundsync {label}"));
+        let props =
+            aggregate_properties(&tap_uid, &out_uid, &agg_uid, &format!("Newfoundsync {label}"));
         let mut aggregate: AudioObjectID = 0;
         // SAFETY: `props` is a valid CFDictionary for the call's duration; `aggregate` is a valid
         // out-pointer.
-        let st = unsafe { AudioHardwareCreateAggregateDevice(&props, NonNull::from(&mut aggregate)) };
+        let st =
+            unsafe { AudioHardwareCreateAggregateDevice(&props, NonNull::from(&mut aggregate)) };
         if st != 0 || aggregate == 0 {
             // SAFETY: created above, destroyed once, then we return.
             unsafe { AudioHardwareDestroyProcessTap(tap) };
@@ -195,7 +203,12 @@ impl TapCapture {
         // that stays valid until Drop has stopped and destroyed the IOProc (or until the error paths
         // below reclaim it, which only happen when the IOProc was never started).
         let st = unsafe {
-            AudioDeviceCreateIOProcID(aggregate, Some(io_proc), ctx.cast(), NonNull::from(&mut proc_id))
+            AudioDeviceCreateIOProcID(
+                aggregate,
+                Some(io_proc),
+                ctx.cast(),
+                NonNull::from(&mut proc_id),
+            )
         };
         if st != 0 || proc_id.is_none() {
             destroy_both();
@@ -228,7 +241,11 @@ impl TapCapture {
             aggregate,
             proc_id,
             ctx,
-            device_name: if silent { format!("{label} (silent on this Mac)") } else { label.to_string() },
+            device_name: if silent {
+                format!("{label} (silent on this Mac)")
+            } else {
+                label.to_string()
+            },
         })
     }
 }
@@ -349,13 +366,17 @@ pub(super) fn get_string_prop(object: AudioObjectID, selector: u32) -> Option<St
     }
     // SAFETY: non-null (checked above), and CFString properties are returned at +1 (the caller
     // owns a reference), which `from_raw` takes over and releases on drop.
-    let owned: CFRetained<CFString> = unsafe { CFRetained::from_raw(NonNull::new_unchecked(s as *mut CFString)) };
+    let owned: CFRetained<CFString> =
+        unsafe { CFRetained::from_raw(NonNull::new_unchecked(s as *mut CFString)) };
     Some(owned.to_string())
 }
 
 fn default_output_uid() -> Result<String> {
-    let dev: AudioObjectID = get_prop(kAudioObjectSystemObject as AudioObjectID, kAudioHardwarePropertyDefaultSystemOutputDevice)
-        .context("find the Mac's output device")?;
+    let dev: AudioObjectID = get_prop(
+        kAudioObjectSystemObject as AudioObjectID,
+        kAudioHardwarePropertyDefaultSystemOutputDevice,
+    )
+    .context("find the Mac's output device")?;
     get_string_prop(dev, kAudioDevicePropertyDeviceUID)
         .filter(|s| !s.is_empty())
         .context("read the output device's UID")
@@ -389,7 +410,12 @@ fn array_of(items: &[*const c_void]) -> CFRetained<CFArray> {
     // SAFETY: `items` holds `items.len()` valid CF object pointers, which kCFTypeArrayCallBacks
     // retains; CFArrayCreate only reads through the (nominally mut) values pointer.
     unsafe {
-        CFArray::new(kCFAllocatorDefault, items.as_ptr() as *mut *const c_void, items.len() as _, &kCFTypeArrayCallBacks)
+        CFArray::new(
+            kCFAllocatorDefault,
+            items.as_ptr() as *mut *const c_void,
+            items.len() as _,
+            &kCFTypeArrayCallBacks,
+        )
     }
     .expect("CFArray")
 }

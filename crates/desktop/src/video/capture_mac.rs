@@ -34,8 +34,8 @@ use newfoundsync_core::config::mono_now;
 // `width`/`height`/`bytes_per_row`/`as_slice` are inherent methods on the lock guard itself — no
 // extension trait to import (the crate's own doc example implies one; there isn't).
 use screencapturekit::cv::CVPixelBufferLockFlags;
-use screencapturekit::stream::delegate_trait::StreamCallbacks;
 use screencapturekit::prelude::*;
+use screencapturekit::stream::delegate_trait::StreamCallbacks;
 
 /// How long to wait for the first frame before calling it a permission failure. ScreenCaptureKit
 /// delivers the first frame almost immediately when it is allowed to, so this only has to be longer
@@ -128,12 +128,7 @@ impl SCStreamOutputTrait for Handler {
             );
         }
         if let Ok(mut slot) = self.slot.lock() {
-            *slot = Some(CapturedFrame {
-                width: w as u32,
-                height: h as u32,
-                bgra,
-                captured_ns,
-            });
+            *slot = Some(CapturedFrame { width: w as u32, height: h as u32, bgra, captured_ns });
         }
         // Deliberately does NOT touch `closed`. That flag is a one-way death latch — the producer
         // mirrors it into health as "capture died" and never expects it to go back. Clearing it here
@@ -167,10 +162,8 @@ impl ScreenCapture {
         // Capture at the display's own size and let the producer scale: the same division of labour
         // as the other two backends, so one scaler serves all three.
         let (w, h) = (display.width(), display.height());
-        let filter = SCContentFilter::create()
-            .with_display(display)
-            .with_excluding_windows(&[])
-            .build();
+        let filter =
+            SCContentFilter::create().with_display(display).with_excluding_windows(&[]).build();
         let config = SCStreamConfiguration::new()
             .with_width(w)
             .with_height(h)

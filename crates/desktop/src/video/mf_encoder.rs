@@ -266,11 +266,7 @@ impl MfEncoder {
     /// event refs are released once; the locked buffer is read only within the `len` bytes Lock
     /// reported, and the slice is copied out before Unlock.
     unsafe fn drain_output(&mut self, out: &mut Vec<u8>) -> Result<()> {
-        let provided = if self.provides_samples {
-            None
-        } else {
-            Some(self.alloc_output_sample()?)
-        };
+        let provided = if self.provides_samples { None } else { Some(self.alloc_output_sample()?) };
         let mut buf = MFT_OUTPUT_DATA_BUFFER {
             dwStreamID: 0,
             pSample: ManuallyDrop::new(provided),
@@ -278,9 +274,7 @@ impl MfEncoder {
             pEvents: ManuallyDrop::new(None),
         };
         let mut status = 0u32;
-        let hr = self
-            .transform
-            .ProcessOutput(0, std::slice::from_mut(&mut buf), &mut status);
+        let hr = self.transform.ProcessOutput(0, std::slice::from_mut(&mut buf), &mut status);
         let sample_opt = ManuallyDrop::take(&mut buf.pSample);
         let _ = ManuallyDrop::take(&mut buf.pEvents);
 

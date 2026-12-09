@@ -21,7 +21,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use windows::core::{implement, Interface, Ref, IUnknown};
+use windows::core::{implement, IUnknown, Interface, Ref};
 use windows::Win32::Foundation::E_POINTER;
 use windows::Win32::Media::Audio::{
     ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
@@ -54,15 +54,15 @@ impl IActivateAudioInterfaceCompletionHandler_Impl for ActivateHandler_Impl {
         &self,
         op: Ref<'_, IActivateAudioInterfaceAsyncOperation>,
     ) -> windows::core::Result<()> {
+        // SAFETY: `op` is the operation COM hands this callback, valid for its duration;
+        // GetActivateResult writes into the two live locals, and `cast` is a checked QueryInterface.
         let result = (|| unsafe {
             let op = op.ok()?;
             let mut hr = windows::core::HRESULT(0);
             let mut iface: Option<IUnknown> = None;
             op.GetActivateResult(&mut hr, &mut iface)?;
             hr.ok()?;
-            iface
-                .ok_or_else(|| windows::core::Error::from(E_POINTER))?
-                .cast::<IAudioClient>()
+            iface.ok_or_else(|| windows::core::Error::from(E_POINTER))?.cast::<IAudioClient>()
         })();
         let (lock, cv) = &*self.slot;
         // This runs inside a COM callback invoked across the C ABI — never let a
@@ -88,6 +88,7 @@ impl ProcessCapture {
     where
         F: FnMut(&[i16]) + Send + 'static,
     {
+        // SAFETY: no arguments, cannot fail.
         let pid = unsafe { GetCurrentProcessId() };
         Self::start(pid, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE, on_frame)
     }
@@ -115,10 +116,7 @@ impl ProcessCapture {
             .context("spawn process-capture thread")?;
 
         match rx.recv_timeout(Duration::from_secs(6)) {
-            Ok(Ok(())) => Ok(ProcessCapture {
-                stop,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok(ProcessCapture { stop, thread: Some(thread) }),
             Ok(Err(e)) => {
                 stop.store(true, Ordering::Relaxed);
                 let _ = thread.join();
@@ -141,15 +139,22 @@ impl Drop for ProcessCapture {
     }
 }
 
+/// Activate a process-loopback IAudioClient and wait (up to 5 s) for the async completion.
+///
+/// # Safety
+///
+/// COM must be initialised on the calling thread. The activation params live on this stack frame
+/// and are handed to Windows by pointer: on success the completion has fired before we return, so
+/// they outlive the operation. On the 5 s timeout path we return while the operation may still be
+/// pending; that relies on Windows having copied the blob during ActivateAudioInterfaceAsync
+/// itself, which is how the PROPVARIANT is marshalled but is not spelled out in its docs.
 unsafe fn activate(pid: u32, mode: PROCESS_LOOPBACK_MODE) -> Result<IAudioClient> {
     let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
         ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
         ..Default::default()
     };
-    params.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
-        TargetProcessId: pid,
-        ProcessLoopbackMode: mode,
-    };
+    params.Anonymous.ProcessLoopbackParams =
+        AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: mode };
 
     // PROPVARIANT carrying the activation params as a VT_BLOB pointing at our
     // stack `params`. `PROPVARIANT` has a Drop that runs `PropVariantClear`,
@@ -199,6 +204,12 @@ fn run<F>(
 ) where
     F: FnMut(&[i16]),
 {
+    // SAFETY: this whole thread body is COM/WASAPI FFI. COM is initialised first, on this thread,
+    // which is the precondition for `activate` and for every interface used below; those
+    // interfaces never leave the thread. The only raw-pointer read is the GetBuffer slice: WASAPI
+    // guarantees `data` holds `nframes` frames of the format we requested in Initialize (32-bit
+    // float stereo, so `nframes * 2` f32s), valid until the matching ReleaseBuffer, and the slice
+    // is dropped before that call.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
 
@@ -279,10 +290,7 @@ fn run<F>(
                 let mut data: *mut u8 = std::ptr::null_mut();
                 let mut nframes = 0u32;
                 let mut flags = 0u32;
-                if capture
-                    .GetBuffer(&mut data, &mut nframes, &mut flags, None, None)
-                    .is_err()
-                {
+                if capture.GetBuffer(&mut data, &mut nframes, &mut flags, None, None).is_err() {
                     break;
                 }
                 let silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32) != 0;

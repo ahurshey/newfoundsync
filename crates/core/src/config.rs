@@ -73,14 +73,9 @@ struct MonoEpoch {
 fn epoch() -> &'static MonoEpoch {
     static EPOCH: OnceLock<MonoEpoch> = OnceLock::new();
     EPOCH.get_or_init(|| {
-        let wall0_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as i64)
-            .unwrap_or(0);
-        MonoEpoch {
-            instant: Instant::now(),
-            wall0_ns,
-        }
+        let wall0_ns =
+            SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0);
+        MonoEpoch { instant: Instant::now(), wall0_ns }
     })
 }
 

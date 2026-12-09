@@ -1,0 +1,15 @@
+# cargo-deny configuration. CI runs only `cargo deny check advisories` (RustSec); licences, bans and
+# sources are not checked yet.
+#
+# Every ignore below needs a reason saying why the advisory cannot reach this program, plus what
+# would let us drop it. Revisit them whenever the crate that pulls the vulnerable one in is bumped.
+[advisories]
+ignore = [
+    # quick-xml < 0.41: quadratic duplicate-attribute check, and unbounded namespace declarations
+    # in NsReader. Only parsed input is XML that ships inside other crates, never anything from the
+    # network or the user: wayland-scanner (a proc-macro reading Wayland protocol XML at compile
+    # time) and zbus_xml (the accessibility stack's D-Bus introspection XML). Fixed by
+    # wayland-scanner / zbus_xml releases that move to quick-xml 0.41.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml only parses build-time protocol XML (wayland-scanner, zbus_xml)" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml only parses build-time protocol XML (wayland-scanner, zbus_xml)" },
+]

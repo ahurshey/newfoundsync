@@ -598,12 +598,7 @@ pub async fn run(
             match tokio::net::TcpListener::bind(tv_addr).await {
                 Ok(listener) => {
                     tracing::info!(addr = %tv_addr, "Android TV app port listening (plain HTTP)");
-                    if let Err(e) = axum::serve(
-                        listener,
-                        app.into_make_service(),
-                    )
-                    .await
-                    {
+                    if let Err(e) = axum::serve(listener, app.into_make_service()).await {
                         tracing::error!("Android TV app port stopped: {e:#}");
                     }
                 }
@@ -621,15 +616,11 @@ pub async fn run(
             .await
             .with_context(|| format!("bind HTTP server on {addr}"))?;
         tracing::warn!(%addr, build = crate::BUILD_ID, "serving plain HTTP — WebCodecs only works via localhost or a TLS proxy");
-        axum::serve(listener, app.into_make_service())
-            .await
-            .context("web server error")?;
+        axum::serve(listener, app.into_make_service()).await.context("web server error")?;
         return Ok(());
     };
 
-    let config = RustlsConfig::from_pem(cert_pem, key_pem)
-        .await
-        .context("load TLS config")?;
+    let config = RustlsConfig::from_pem(cert_pem, key_pem).await.context("load TLS config")?;
 
     tracing::info!(
         %addr,
@@ -658,10 +649,7 @@ async fn index(RawQuery(query): RawQuery) -> axum::response::Response {
     // no-cache so a rebuilt shell is never masked by browser/proxy heuristic caching
     // (the service worker is network-first, but the very first load predates it).
     (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         index_body(),
     )
         .into_response()
@@ -679,9 +667,11 @@ fn tv_sound_page_body(index: &str, app: Option<(&str, &str)>) -> String {
         ),
         None => String::new(),
     };
-    index
-        .replacen("<html lang=\"en\">", "<html lang=\"en\" class=\"handsfree\">", 1)
-        .replacen("<head>", &format!("<head>\n<script>window.NFS_PCM = true;{app_js}</script>"), 1)
+    index.replacen("<html lang=\"en\">", "<html lang=\"en\" class=\"handsfree\">", 1).replacen(
+        "<head>",
+        &format!("<head>\n<script>window.NFS_PCM = true;{app_js}</script>"),
+        1,
+    )
 }
 
 /// The main page as the Android TV app opens it over HTTPS (`/?app=1&id=…&name=…`): hands-free (starts
@@ -719,7 +709,8 @@ fn tv_app_params(query: Option<&str>) -> Option<(String, String)> {
         }
     }
     let id = id.filter(|i| app && crate::settings::device_id_ok(i))?;
-    let name: String = name.unwrap_or_default().chars().filter(|c| !c.is_control()).take(64).collect();
+    let name: String =
+        name.unwrap_or_default().chars().filter(|c| !c.is_control()).take(64).collect();
     let name = if name.trim().is_empty() { "Android TV".to_string() } else { name };
     Some((id, name))
 }
@@ -752,10 +743,7 @@ fn percent_decode(s: &str) -> String {
 async fn tv_sound_page(RawQuery(query): RawQuery) -> impl IntoResponse {
     let app = tv_app_params(query.as_deref());
     (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         tv_sound_page_body(&index_body(), app.as_ref().map(|(i, n)| (i.as_str(), n.as_str()))),
     )
 }
@@ -832,10 +820,7 @@ async fn nfs_dsp() -> impl IntoResponse {
 /// from the tag stamped into the running app.js/index.html, drops the SW + caches and reloads.
 async fn version() -> impl IntoResponse {
     (
-        [
-            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         build_tag(),
     )
 }
@@ -890,7 +875,9 @@ fn spawn_stall_watchdog(state: Arc<AppState>) {
                 if flowing {
                     tracing::info!("audio recovered — frames are flowing again");
                 } else {
-                    tracing::info!("audio stall cleared — this stream is no longer expected to produce audio");
+                    tracing::info!(
+                        "audio stall cleared — this stream is no longer expected to produce audio"
+                    );
                 }
             }
 
@@ -904,12 +891,19 @@ fn spawn_stall_watchdog(state: Arc<AppState>) {
                     silent_ticks = 0;
                 }
                 let producing = h.audio_stall_ms().is_some();
-                silent_ticks = if producing && h.level() == [0.0, 0.0] { silent_ticks.saturating_add(1) } else { 0 };
+                silent_ticks = if producing && h.level() == [0.0, 0.0] {
+                    silent_ticks.saturating_add(1)
+                } else {
+                    0
+                };
                 let cast_held = state.cast.lock().map(|c| c.is_some()).unwrap_or(false);
-                let flags = stream_info_flags(s.cast_relay.is_some(), cast_held, stalled, silent_ticks);
+                let flags =
+                    stream_info_flags(s.cast_relay.is_some(), cast_held, stalled, silent_ticks);
                 if let Ok(mut reg) = state.clients_reg.lock() {
                     for e in reg.values_mut() {
-                        if e.stream_info != Some(flags) && e.ctrl_tx.send(vec![MSG_STREAM_INFO, flags]).is_ok() {
+                        if e.stream_info != Some(flags)
+                            && e.ctrl_tx.send(vec![MSG_STREAM_INFO, flags]).is_ok()
+                        {
                             e.stream_info = Some(flags);
                         }
                     }
@@ -1070,11 +1064,8 @@ fn html_escape(s: &str) -> String {
 /// and the result is truncated — a name is for recognizing a device, not for carrying payload.
 fn log_safe(s: &str) -> String {
     const MAX: usize = 64;
-    let mut out: String = s
-        .chars()
-        .take(MAX)
-        .map(|c| if c.is_control() { '.' } else { c })
-        .collect();
+    let mut out: String =
+        s.chars().take(MAX).map(|c| if c.is_control() { '.' } else { c }).collect();
     if s.chars().count() > MAX {
         out.push('…');
     }
@@ -1093,7 +1084,11 @@ async fn status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
         // By name, then stable id — NOT by connection id, which is new on every reconnect: an Apply
         // reconnects every device at once and used to reshuffle this table each time.
         entries.sort_by(|a, b| {
-            (a.name.to_lowercase(), &a.stable_id, a.conn_id).cmp(&(b.name.to_lowercase(), &b.stable_id, b.conn_id))
+            (a.name.to_lowercase(), &a.stable_id, a.conn_id).cmp(&(
+                b.name.to_lowercase(),
+                &b.stable_id,
+                b.conn_id,
+            ))
         });
         n = entries.len();
         for e in entries {
@@ -1161,10 +1156,7 @@ async fn status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     body.push_str(&html_escape(crate::BUILD_ID));
     body.push_str(" · <a href=/health style=color:#94a1b2>/health</a></p></body></html>");
     (
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
-            (header::CACHE_CONTROL, "no-cache"),
-        ],
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")],
         body,
     )
 }
@@ -1193,13 +1185,7 @@ async fn manifest() -> impl IntoResponse {
 }
 
 fn png(bytes: &'static [u8]) -> impl IntoResponse {
-    (
-        [
-            (header::CONTENT_TYPE, "image/png"),
-            (header::CACHE_CONTROL, "public, max-age=86400"),
-        ],
-        bytes,
-    )
+    ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes)
 }
 async fn favicon_png() -> impl IntoResponse {
     png(FAVICON_PNG)
@@ -1476,7 +1462,10 @@ async fn serve(
         match newfoundsync_core::codec::Decoder::new(newfoundsync_core::codec::CodecKind::Opus) {
             Ok(d) => Some(d),
             Err(e) => {
-                tracing::warn!(conn_id, "TV sound-only page: no Opus decoder ({e:#}); it will hear nothing");
+                tracing::warn!(
+                    conn_id,
+                    "TV sound-only page: no Opus decoder ({e:#}); it will hear nothing"
+                );
                 None
             }
         }
@@ -1490,11 +1479,7 @@ async fn serve(
     };
 
     // Config must be the client's first frame; the queue is empty so it lands immediately.
-    if out_tx
-        .send(Message::Text(config_json))
-        .await
-        .is_err()
-    {
+    if out_tx.send(Message::Text(config_json)).await.is_err() {
         write_handle.abort();
         tracing::warn!(conn_id, reason = Exit::ConfigSendFailed.label(), "client evicted");
         return;
@@ -1760,14 +1745,32 @@ async fn serve(
     // precision (1.0200855731964111) is just noise.
     let secs = (started.elapsed().as_secs_f32() * 10.0).round() / 10.0;
     if exit.is_guard() {
-        tracing::warn!(conn_id, reason = exit.label(), secs, dropped = n_dropped, "client evicted by a limit guard");
+        tracing::warn!(
+            conn_id,
+            reason = exit.label(),
+            secs,
+            dropped = n_dropped,
+            "client evicted by a limit guard"
+        );
     } else if exit.is_normal() {
         // `info`, not `debug`: "client connected" is logged at info, so hiding the matching
         // disconnect would leave every session looking like it never ended at the default level —
         // and a connect/disconnect pair is once per client, not a hot path.
-        tracing::info!(conn_id, reason = exit.label(), secs, dropped = n_dropped, "client disconnected");
+        tracing::info!(
+            conn_id,
+            reason = exit.label(),
+            secs,
+            dropped = n_dropped,
+            "client disconnected"
+        );
     } else {
-        tracing::warn!(conn_id, reason = exit.label(), secs, dropped = n_dropped, "client disconnected abnormally");
+        tracing::warn!(
+            conn_id,
+            reason = exit.label(),
+            secs,
+            dropped = n_dropped,
+            "client disconnected abnormally"
+        );
     }
     if n_dropped > 0 {
         // Surfaced separately at warn: a client that dropped frames is the answer to "why does it
@@ -1783,7 +1786,10 @@ mod tests {
         let p = super::tv_app_params(Some("app=1&id=tv-0a1b2c&name=Living+Room%20TV")).unwrap();
         assert_eq!(p, ("tv-0a1b2c".to_string(), "Living Room TV".to_string()));
         assert!(super::tv_app_params(Some("id=tv-0a1b2c&name=x")).is_none(), "not the app");
-        assert!(super::tv_app_params(Some("app=1&id=../../etc&name=x")).is_none(), "id is not a plain token");
+        assert!(
+            super::tv_app_params(Some("app=1&id=../../etc&name=x")).is_none(),
+            "id is not a plain token"
+        );
         assert_eq!(super::tv_app_params(Some("app=1&id=tv-1")).unwrap().1, "Android TV");
         assert!(super::tv_app_params(None).is_none());
     }
@@ -1800,11 +1806,12 @@ mod tests {
     fn cert_fingerprint_is_sha256_hex_of_the_der() {
         let certified = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let fp = super::cert_fingerprint(certified.cert.pem().as_bytes()).unwrap();
-        let want: String = ring::digest::digest(&ring::digest::SHA256, certified.cert.der().as_ref())
-            .as_ref()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+        let want: String =
+            ring::digest::digest(&ring::digest::SHA256, certified.cert.der().as_ref())
+                .as_ref()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
         assert_eq!(fp, want);
         assert_eq!(fp.len(), 64);
         assert!(super::cert_fingerprint(b"not a certificate").is_none());
@@ -1812,7 +1819,8 @@ mod tests {
 
     #[test]
     fn tv_app_page_is_hands_free_with_video() {
-        let page = super::tv_app_page_body("<html lang=\"en\"><head></head>", "tv-1", "Den TV</script>");
+        let page =
+            super::tv_app_page_body("<html lang=\"en\"><head></head>", "tv-1", "Den TV</script>");
         assert!(page.contains("class=\"handsfree tv\""));
         assert!(page.contains("window.NFS_TV"));
         assert!(!page.contains("NFS_PCM"), "not the PCM page: it decodes with WebCodecs");
@@ -1821,7 +1829,10 @@ mod tests {
 
     #[test]
     fn tv_sound_page_cannot_break_out_of_its_script() {
-        let page = super::tv_sound_page_body("<html lang=\"en\"><head></head>", Some(("tv-1", "</script><b>")));
+        let page = super::tv_sound_page_body(
+            "<html lang=\"en\"><head></head>",
+            Some(("tv-1", "</script><b>")),
+        );
         assert!(!page.contains("</script><b>"));
         assert!(page.contains("window.NFS_APP"));
         assert!(page.contains("window.NFS_PCM = true"));
@@ -1859,7 +1870,10 @@ mod tests {
         let mut audio = vec![MSG_AUDIO];
         audio.extend_from_slice(&pts.to_be_bytes());
         audio.push(0xAA);
-        assert!(!media_frame_expired(&audio, pts + buf, buf), "exactly at the deadline is still playable");
+        assert!(
+            !media_frame_expired(&audio, pts + buf, buf),
+            "exactly at the deadline is still playable"
+        );
         assert!(media_frame_expired(&audio, pts + buf + 1, buf));
         let mut video = audio.clone();
         video[0] = MSG_VIDEO;
@@ -1868,6 +1882,9 @@ mod tests {
         clock.extend_from_slice(&0i64.to_be_bytes());
         clock.extend_from_slice(&0i64.to_be_bytes());
         assert!(!media_frame_expired(&clock, i64::MAX, buf), "control frames are never dropped");
-        assert!(!media_frame_expired(&[MSG_AUDIO, 1, 2], i64::MAX, buf), "a short frame is not parsed");
+        assert!(
+            !media_frame_expired(&[MSG_AUDIO, 1, 2], i64::MAX, buf),
+            "a short frame is not parsed"
+        );
     }
 }

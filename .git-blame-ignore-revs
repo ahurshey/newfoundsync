@@ -1,0 +1,5 @@
+# Mechanical commits `git blame` should look through. GitHub uses this file automatically; locally:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style: cargo fmt the workspace
+10ca9984082686fc0dad204f62f14fb3568eba44

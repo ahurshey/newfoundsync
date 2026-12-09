@@ -284,7 +284,11 @@ pub struct Media {
     pub audio_tx: broadcast::Sender<Frame>,
     pub video_tx: broadcast::Sender<Frame>,
     _audio_capture: AudioCapture,
-    #[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+    #[cfg(any(
+        target_os = "windows",
+        all(target_os = "linux", feature = "linux-capture"),
+        all(target_os = "macos", feature = "mac-capture")
+    ))]
     _video: Option<VideoProducer>,
     pub capture_device: String,
     /// Present only for [`CaptureSource::WebUplink`]: the web layer pushes a casting
@@ -526,7 +530,11 @@ pub fn start(opts: MediaOptions) -> Result<Media> {
     };
 
     // --- local video producer (skipped for a web uplink, which relays the caster's own frames) ---
-    #[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+    #[cfg(any(
+        target_os = "windows",
+        all(target_os = "linux", feature = "linux-capture"),
+        all(target_os = "macos", feature = "mac-capture")
+    ))]
     let video = if web_uplink {
         None
     } else {
@@ -549,7 +557,11 @@ pub fn start(opts: MediaOptions) -> Result<Media> {
     // No local capture backend in THIS build. The CLI refuses --video up front and the GUI greys
     // the option out, so reaching here means something bypassed both -- keep the warning as a
     // backstop rather than silently serving audio.
-    #[cfg(not(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture"))))]
+    #[cfg(not(any(
+        target_os = "windows",
+        all(target_os = "linux", feature = "linux-capture"),
+        all(target_os = "macos", feature = "mac-capture")
+    )))]
     if opts.video.is_some() && !web_uplink {
         tracing::warn!(
             "this build has no local screen-capture backend; serving audio only (Linux needs \n             --features linux-capture, macOS --features mac-capture)"
@@ -562,8 +574,11 @@ pub fn start(opts: MediaOptions) -> Result<Media> {
     let video_on = if web_uplink {
         opts.video.is_some()
     } else {
-        cfg!(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))
-            && opts.video.is_some()
+        cfg!(any(
+            target_os = "windows",
+            all(target_os = "linux", feature = "linux-capture"),
+            all(target_os = "macos", feature = "mac-capture")
+        )) && opts.video.is_some()
     };
     let (fw, fps) = match opts.video {
         Some(v) => (v.resolution, v.fps.value()),
@@ -637,7 +652,11 @@ pub fn start(opts: MediaOptions) -> Result<Media> {
         audio_tx,
         video_tx,
         _audio_capture: audio_capture,
-        #[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+        #[cfg(any(
+            target_os = "windows",
+            all(target_os = "linux", feature = "linux-capture"),
+            all(target_os = "macos", feature = "mac-capture")
+        ))]
         _video: video,
         capture_device,
         cast_relay,
@@ -698,7 +717,9 @@ impl AudioCapture {
             // it. The capture owns the device's lifetime (see `VirtualSinkHandle`).
             #[cfg(target_os = "linux")]
             CaptureSource::VirtualSink => {
-                tracing::info!("[capture] starting audio source = NEWFOUNDSYNC OUTPUT DEVICE (virtual sink)");
+                tracing::info!(
+                    "[capture] starting audio source = NEWFOUNDSYNC OUTPUT DEVICE (virtual sink)"
+                );
                 let c = crate::capture::pulse::PulseCapture::start_virtual_sink(on_frame)
                     .context("start the Newfoundsync output device")?;
                 let name = c.device_name.clone();
@@ -709,7 +730,9 @@ impl AudioCapture {
             #[cfg(not(target_os = "linux"))]
             CaptureSource::VirtualSink => {
                 let _ = on_frame;
-                anyhow::bail!("the Newfoundsync output device needs PipeWire/PulseAudio (Linux only)")
+                anyhow::bail!(
+                    "the Newfoundsync output device needs PipeWire/PulseAudio (Linux only)"
+                )
             }
 
             #[cfg(not(target_os = "linux"))]
@@ -743,8 +766,9 @@ impl AudioCapture {
                     "[capture] starting audio source = SINGLE APP: picked pid={pid} -> capturing render pid={render_pid} \
                      (process-loopback INCLUDE; if audio from other apps STILL leaks, this Windows build is not honoring the per-PID filter)"
                 );
-                let c = crate::capture::process::ProcessCapture::start_include(render_pid, on_frame)
-                    .context("start per-app process-loopback capture")?;
+                let c =
+                    crate::capture::process::ProcessCapture::start_include(render_pid, on_frame)
+                        .context("start per-app process-loopback capture")?;
                 Ok((AudioCapture::Process(c), format!("App (PID {render_pid}, survives mute)")))
             }
             // macOS all apps, audible: cpal's own process tap (unchanged since 0.1.5).
@@ -797,7 +821,11 @@ impl AudioCapture {
 ///
 /// Platform-agnostic: `crate::video::capture` resolves to the WGC backend on Windows and the
 /// portal/PipeWire one on Linux, and both expose the same frame slot + closed latch.
-#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+#[cfg(any(
+    target_os = "windows",
+    all(target_os = "linux", feature = "linux-capture"),
+    all(target_os = "macos", feature = "mac-capture")
+))]
 struct VideoProducer {
     stop: Arc<AtomicBool>,
     _capture: crate::video::capture::ScreenCapture,
@@ -807,7 +835,11 @@ struct VideoProducer {
     done_rx: std::sync::mpsc::Receiver<()>,
 }
 
-#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+#[cfg(any(
+    target_os = "windows",
+    all(target_os = "linux", feature = "linux-capture"),
+    all(target_os = "macos", feature = "mac-capture")
+))]
 impl VideoProducer {
     fn start(
         cfg: VideoConfig,
@@ -1095,16 +1127,15 @@ impl VideoProducer {
             })
             .context("spawn video producer thread")?;
 
-        Ok(VideoProducer {
-            stop,
-            _capture: capture,
-            thread: Some(thread),
-            done_rx,
-        })
+        Ok(VideoProducer { stop, _capture: capture, thread: Some(thread), done_rx })
     }
 }
 
-#[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture")))]
+#[cfg(any(
+    target_os = "windows",
+    all(target_os = "linux", feature = "linux-capture"),
+    all(target_os = "macos", feature = "mac-capture")
+))]
 impl Drop for VideoProducer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -1189,7 +1220,11 @@ mod tests {
         let fresh = video_pts(true, captured, published, LEAD, None);
         let later = published + NOMINAL;
         let repeat = video_pts(false, captured, later, LEAD, Some((fresh, published)));
-        assert_eq!(repeat, later - LATENCY + LEAD, "a repeat carries the SAME {LATENCY} ns back-dating");
+        assert_eq!(
+            repeat,
+            later - LATENCY + LEAD,
+            "a repeat carries the SAME {LATENCY} ns back-dating"
+        );
         assert!(repeat > fresh, "and is still strictly increasing");
     }
 
@@ -1206,7 +1241,10 @@ mod tests {
         }
         now += ACTUAL;
         let fresh = video_pts(true, now - LATENCY, now, LEAD, prev);
-        assert!(fresh > prev.unwrap().0, "a fresh frame must not sort behind the repeats before it");
+        assert!(
+            fresh > prev.unwrap().0,
+            "a fresh frame must not sort behind the repeats before it"
+        );
     }
 
     #[test]
@@ -1221,7 +1259,11 @@ mod tests {
         for i in 1..=500 {
             now += ACTUAL;
             let pts = video_pts(false, 42, now, LEAD, prev);
-            assert_eq!(pts - prev.unwrap().0, ACTUAL, "repeat {i} tracks the real clock, not nominal fps");
+            assert_eq!(
+                pts - prev.unwrap().0,
+                ACTUAL,
+                "repeat {i} tracks the real clock, not nominal fps"
+            );
             assert_eq!(pts, now - LATENCY + LEAD, "and never accumulates error");
             prev = Some((pts, now));
         }

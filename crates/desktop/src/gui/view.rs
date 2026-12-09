@@ -157,7 +157,8 @@ fn meter(ui: &mut egui::Ui, levels: [f32; 2]) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(110.0, 16.0), egui::Sense::hover());
     for (i, level) in levels.iter().enumerate() {
         let top = rect.top() + 2.0 + i as f32 * 7.0;
-        let track = egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), 5.0));
+        let track =
+            egui::Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(rect.width(), 5.0));
         ui.painter().rect_filled(track, 2.5, c_surface_alt());
         let w = track.width() * level.clamp(0.0, 1.0);
         if w >= 1.0 {
@@ -173,14 +174,16 @@ fn meter(ui: &mut egui::Ui, levels: [f32; 2]) -> egui::Response {
 fn seg(ui: &mut egui::Ui, selected: bool, text: &str, height: f32) -> egui::Response {
     ui.add_sized(
         [ui.available_width(), height],
-        egui::Button::new(RichText::new(text).color(if selected { c_text() } else { c_text2() })).selected(selected),
+        egui::Button::new(RichText::new(text).color(if selected { c_text() } else { c_text2() }))
+            .selected(selected),
     )
 }
 
 /// A two-line choice — a name over its value — with both lines centred. (A plain button lays a
 /// two-line label out left-aligned inside itself, which reads as a mistake in a row of three.)
 fn seg2(ui: &mut egui::Ui, selected: bool, top: &str, bottom: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 42.0), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let v = ui.style().interact_selectable(&resp, selected);
         ui.painter().rect(
@@ -227,7 +230,10 @@ fn option_row(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 2.0;
-            if ui.add(egui::RadioButton::new(selected, RichText::new(title).color(c_text()))).clicked() {
+            if ui
+                .add(egui::RadioButton::new(selected, RichText::new(title).color(c_text())))
+                .clicked()
+            {
                 picked = true;
             }
             ui.horizontal_top(|ui| {
@@ -287,7 +293,8 @@ impl ServerApp {
             self.meter[c] = raw[c].max(self.meter[c] - dt * 1.5).max(0.0);
         }
         // How long a local source has been silent. A cast has no level to judge by.
-        let silent = stream.cast_relay.is_none() && st.serving.is_some() && raw[0].max(raw[1]) == 0.0;
+        let silent =
+            stream.cast_relay.is_none() && st.serving.is_some() && raw[0].max(raw[1]) == 0.0;
         self.silent_since = if silent { self.silent_since.or(Some(Instant::now())) } else { None };
 
         Live {
@@ -313,7 +320,10 @@ impl ServerApp {
     fn set_theme(&mut self, ctx: &egui::Context, light: bool) {
         LIGHT_THEME.store(light, Ordering::Relaxed);
         ctx.set_visuals(theme_visuals());
-        if let Err(e) = crate::settings::set_many(&[("theme", if light { "light" } else { "dark" }.to_string())]) {
+        if let Err(e) = crate::settings::set_many(&[(
+            "theme",
+            if light { "light" } else { "dark" }.to_string(),
+        )]) {
             tracing::debug!("could not save the theme: {e}");
         }
     }
@@ -416,28 +426,39 @@ impl ServerApp {
                 format!("{} devices are still connected and hear silence.", live.clients_n)
             };
             let body = if live.is_cast {
-                format!("The casting device stopped sending audio {} s ago. {listeners}", live.stall_s)
+                format!(
+                    "The casting device stopped sending audio {} s ago. {listeners}",
+                    live.stall_s
+                )
             } else {
                 format!("The source stopped producing audio {} s ago. {listeners}", live.stall_s)
             };
             let caster = self.cast.lock().ok().and_then(|c| *c);
             let offer_all = !live.is_cast && self.source != SourceKind::AllApps;
             let has_actions = offer_all || (live.is_cast && caster.is_some());
-            banner(ui, c_err(), c_err_bg(), "No sound is reaching the stream.", &body, has_actions, |ui| {
-                if offer_all && ui.button("Share all apps instead").clicked() {
-                    self.pick_local(SourceKind::AllApps);
-                    self.apply();
-                }
-                if let (true, Some(cid)) = (live.is_cast, caster) {
-                    if ui
-                        .button("Stop the cast")
-                        .on_hover_text("Free the cast slot so another device can take it.")
-                        .clicked()
-                    {
-                        self.stop_cast(cid);
+            banner(
+                ui,
+                c_err(),
+                c_err_bg(),
+                "No sound is reaching the stream.",
+                &body,
+                has_actions,
+                |ui| {
+                    if offer_all && ui.button("Share all apps instead").clicked() {
+                        self.pick_local(SourceKind::AllApps);
+                        self.apply();
                     }
-                }
-            });
+                    if let (true, Some(cid)) = (live.is_cast, caster) {
+                        if ui
+                            .button("Stop the cast")
+                            .on_hover_text("Free the cast slot so another device can take it.")
+                            .clicked()
+                        {
+                            self.stop_cast(cid);
+                        }
+                    }
+                },
+            );
         }
         if live.dummy {
             banner(
@@ -498,7 +519,8 @@ impl ServerApp {
                 |_| {},
             );
         }
-        if let Some(err) = live.error.as_ref().filter(|e| self.dismissed_error.as_ref() != Some(*e)) {
+        if let Some(err) = live.error.as_ref().filter(|e| self.dismissed_error.as_ref() != Some(*e))
+        {
             banner(ui, c_err(), c_err_bg(), "That did not work.", err, true, |ui| {
                 if ui.button("Copy details").clicked() {
                     ui.ctx().copy_text(err.clone());
@@ -626,11 +648,13 @@ impl ServerApp {
             #[cfg(target_os = "windows")]
             const ONE_APP: (&str, &str) = ("One window or app", "Only the window or app you pick.");
             #[cfg(target_os = "linux")]
-            const ONE_APP: (&str, &str) = ("One app", "Only that app. It appears once it is playing.");
+            const ONE_APP: (&str, &str) =
+                ("One app", "Only that app. It appears once it is playing.");
             // macOS lists every app that has opened audio, playing or not; helper processes
             // (browser audio, WebKit) are folded into the app that owns them.
             #[cfg(target_os = "macos")]
-            const ONE_APP: (&str, &str) = ("One app", "Only the app you pick. It appears once it has played sound.");
+            const ONE_APP: (&str, &str) =
+                ("One app", "Only the app you pick. It appears once it has played sound.");
             let selected = self.source == SourceKind::App;
             if option_row(ui, selected, ONE_APP.0, ONE_APP.1, |ui| {
                 self.ui_app_picker(ui);
@@ -676,12 +700,23 @@ impl ServerApp {
                         VideoSourceKind::Window => "One window",
                         _ => "Off",
                     };
-                    egui::ComboBox::from_id_salt("screen").selected_text(text).width(130.0).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.video_kind, VideoSourceKind::Off, "Off");
-                        ui.selectable_value(&mut self.video_kind, VideoSourceKind::Screen, "This screen");
-                        #[cfg(target_os = "windows")]
-                        ui.selectable_value(&mut self.video_kind, VideoSourceKind::Window, "One window");
-                    });
+                    egui::ComboBox::from_id_salt("screen")
+                        .selected_text(text)
+                        .width(130.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.video_kind, VideoSourceKind::Off, "Off");
+                            ui.selectable_value(
+                                &mut self.video_kind,
+                                VideoSourceKind::Screen,
+                                "This screen",
+                            );
+                            #[cfg(target_os = "windows")]
+                            ui.selectable_value(
+                                &mut self.video_kind,
+                                VideoSourceKind::Window,
+                                "One window",
+                            );
+                        });
                 } else {
                     // Offering it anyway used to mean picking "Whole screen", pressing Apply, and
                     // silently getting audio — the stream looked healthy and devices never saw a
@@ -738,13 +773,18 @@ impl ServerApp {
     fn ui_app_picker(&mut self, ui: &mut egui::Ui) {
         let apps = self.apps.clone();
         ui.horizontal(|ui| {
-            let label = if self.selected_pid.is_some() { self.selected_name.clone() } else { "Choose…".to_string() };
+            let label = if self.selected_pid.is_some() {
+                self.selected_name.clone()
+            } else {
+                "Choose…".to_string()
+            };
             let combo = egui::ComboBox::from_id_salt("app_pick")
                 .selected_text(label)
                 .width((ui.available_width() - 44.0).max(80.0))
                 .show_ui(ui, |ui| {
                     for a in &apps {
-                        if ui.selectable_label(self.selected_pid == Some(a.pid), &a.name).clicked() {
+                        if ui.selectable_label(self.selected_pid == Some(a.pid), &a.name).clicked()
+                        {
                             self.selected_pid = Some(a.pid);
                             self.selected_name = a.name.clone();
                         }
@@ -756,7 +796,9 @@ impl ServerApp {
                         #[cfg(target_os = "windows")]
                         ui.label("No windows or apps found. Press refresh.");
                         #[cfg(target_os = "linux")]
-                        ui.label("Nothing is playing right now. Start playback and it appears here.");
+                        ui.label(
+                            "Nothing is playing right now. Start playback and it appears here.",
+                        );
                         #[cfg(target_os = "macos")]
                         ui.label("No app has played sound yet. Start playback, then refresh.");
                     }
@@ -783,9 +825,12 @@ impl ServerApp {
         if !self.routing.error.is_empty() {
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!("Could not reach the sound server: {}", self.routing.error))
-                        .size(12.0)
-                        .color(c_err()),
+                    RichText::new(format!(
+                        "Could not reach the sound server: {}",
+                        self.routing.error
+                    ))
+                    .size(12.0)
+                    .color(c_err()),
                 )
                 .wrap(),
             );
@@ -801,10 +846,21 @@ impl ServerApp {
             .cloned()
             .collect();
         if !snap.device_live {
-            ui.add(egui::Label::new(small("Press Apply to create the device, then tick the apps to send to it.")).wrap());
+            ui.add(
+                egui::Label::new(small(
+                    "Press Apply to create the device, then tick the apps to send to it.",
+                ))
+                .wrap(),
+            );
             if !self.routing.wanted.is_empty() {
                 let names: Vec<&str> = self.routing.wanted.iter().map(|s| s.as_str()).collect();
-                ui.add(egui::Label::new(small(format!("Remembered from last time: {}", names.join(", ")))).wrap());
+                ui.add(
+                    egui::Label::new(small(format!(
+                        "Remembered from last time: {}",
+                        names.join(", ")
+                    )))
+                    .wrap(),
+                );
             }
             return;
         }
@@ -830,7 +886,12 @@ impl ServerApp {
             }
         }
         if snap.apps.is_empty() && remembered.is_empty() {
-            ui.add(egui::Label::new(small("Nothing is playing right now. Press play in your app and it appears here.")).wrap());
+            ui.add(
+                egui::Label::new(small(
+                    "Nothing is playing right now. Press play in your app and it appears here.",
+                ))
+                .wrap(),
+            );
         }
         if let Some(problem) = &snap.problem {
             ui.add(egui::Label::new(RichText::new(problem).size(12.0).color(c_err())).wrap());
@@ -851,7 +912,8 @@ impl ServerApp {
     /// The window list under "Screen: One window" (Windows only — per-window capture is WGC).
     #[cfg(target_os = "windows")]
     fn ui_window_picker(&mut self, ui: &mut egui::Ui) {
-        let windows: Vec<AudioApp> = self.apps.iter().filter(|a| a.hwnd.is_some()).cloned().collect();
+        let windows: Vec<AudioApp> =
+            self.apps.iter().filter(|a| a.hwnd.is_some()).cloned().collect();
         ui.horizontal(|ui| {
             let label = if self.video_hwnd.is_some() && !self.video_name.is_empty() {
                 self.video_name.clone()
@@ -1036,7 +1098,9 @@ impl ServerApp {
             if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
                 self.save_av_offset();
             }
-            ui.label(RichText::new(format!("{:>+4} ms", self.av_offset_ms)).monospace().color(c_dim()));
+            ui.label(
+                RichText::new(format!("{:>+4} ms", self.av_offset_ms)).monospace().color(c_dim()),
+            );
             if ui.button("⟲").on_hover_text("Back to 0 ms").clicked() {
                 self.apply_av_offset(0);
                 self.save_av_offset();
@@ -1056,7 +1120,9 @@ impl ServerApp {
                     if ui.button("Stop calibration").clicked() {
                         self.stop_calibrate_all(true);
                     }
-                    ui.label(RichText::new("Aligning all devices…").size(12.0).color(c_accent_hi()));
+                    ui.label(
+                        RichText::new("Aligning all devices…").size(12.0).color(c_accent_hi()),
+                    );
                 } else {
                     // The undo for "Calibrate all". Enabled whenever anything is connected — unlike
                     // calibration it needs no mics, no second device, and no room: it is the way
@@ -1174,7 +1240,10 @@ impl ServerApp {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Master").strong().color(c_text()));
             if ui
-                .add(egui::Button::new(if self.master_muted { "🔇" } else { "🔊" }).selected(self.master_muted))
+                .add(
+                    egui::Button::new(if self.master_muted { "🔇" } else { "🔊" })
+                        .selected(self.master_muted),
+                )
                 .on_hover_text(if self.master_muted {
                     "Unmute everyone (restores the master level)"
                 } else {
@@ -1192,7 +1261,8 @@ impl ServerApp {
                 .add(egui::Slider::new(&mut self.master_vol, 0.0..=1.0).show_value(false))
                 .on_hover_text("Scales every device's volume — applies instantly");
             if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                let _ = crate::settings::set_many(&[("master_vol", format!("{:.3}", self.master_vol))]);
+                let _ =
+                    crate::settings::set_many(&[("master_vol", format!("{:.3}", self.master_vol))]);
             }
             ui.label(
                 RichText::new(if self.master_muted {
@@ -1207,7 +1277,13 @@ impl ServerApp {
     }
 
     /// One connected device: its name and health, then mute, volume and sync.
-    fn ui_device_row(&mut self, ui: &mut egui::Ui, r: &ClientRow, live: &Live, caster: Option<u64>) {
+    fn ui_device_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        r: &ClientRow,
+        live: &Live,
+        caster: Option<u64>,
+    ) {
         let id = r.stable_id.clone();
         // Salt each row by stable id so a mid-list disconnect can't hand an in-flight slider drag /
         // rename focus to a different client.
@@ -1605,7 +1681,9 @@ impl ServerApp {
             }
             let blocker = self.apply_blocker();
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let apply = egui::Button::new(RichText::new("Apply").strong().color(Color32::WHITE)).fill(c_accent());
+                let apply =
+                    egui::Button::new(RichText::new("Apply").strong().color(Color32::WHITE))
+                        .fill(c_accent());
                 let resp = ui.add_enabled(blocker.is_none(), apply);
                 if resp
                     .on_hover_text("Rebuilds the stream with the new settings.")
@@ -1614,11 +1692,19 @@ impl ServerApp {
                 {
                     self.apply();
                 }
-                if ui.button("Discard").on_hover_text("Put the settings back to what is streaming.").clicked() {
+                if ui
+                    .button("Discard")
+                    .on_hover_text("Put the settings back to what is streaming.")
+                    .clicked()
+                {
                     self.discard_changes();
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.label(RichText::new(plural(self.change_count().max(1), "change")).strong().color(c_text()));
+                    ui.label(
+                        RichText::new(plural(self.change_count().max(1), "change"))
+                            .strong()
+                            .color(c_text()),
+                    );
                     let rest = match blocker {
                         Some(why) => RichText::new(why).color(c_err()),
                         None => RichText::new(if live.clients_n == 0 {
@@ -1648,7 +1734,12 @@ impl ServerApp {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 // What a release tag corresponds to, so a bug report can read the build off the
                 // window. Matches the web client's footer stamp. The commit is in Settings.
-                ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).monospace().size(12.0).color(c_dim()));
+                ui.label(
+                    RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .monospace()
+                        .size(12.0)
+                        .color(c_dim()),
+                );
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let (text, col) = match (&self.notice, &live.serving) {
                         (Some((n, _)), _) => (n.clone(), c_accent_hi()),
@@ -1660,10 +1751,13 @@ impl ServerApp {
                                     .as_ref()
                                     .map(|a| match a.codec {
                                         CodecKind::Pcm => "PCM".to_string(),
-                                        CodecKind::Opus => format!("Opus {} kbps", a.bitrate / 1000),
+                                        CodecKind::Opus =>
+                                            format!("Opus {} kbps", a.bitrate / 1000),
                                     })
                                     .unwrap_or_default(),
-                                self.applied.as_ref().map(|a| a.buffer_ms).unwrap_or(self.buffer_ms) as f32 / 1000.0,
+                                self.applied.as_ref().map(|a| a.buffer_ms).unwrap_or(self.buffer_ms)
+                                    as f32
+                                    / 1000.0,
                             ),
                             c_dim(),
                         ),
@@ -1682,7 +1776,11 @@ impl eframe::App for ServerApp {
         // Fill the whole window with the theme background. eframe's framebuffer clear colour
         // doesn't track our runtime theme, so without this the backdrop stays dark behind the
         // light theme. Paint c_bg() at the very back.
-        ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.viewport_rect(), 0.0, c_bg());
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            ctx.viewport_rect(),
+            0.0,
+            c_bg(),
+        );
 
         // Text size: apply the saved one on the first frame (deterministic on every display), then
         // follow whatever changes it — the Settings buttons or egui's own Ctrl + / Ctrl − — and
@@ -1750,7 +1848,9 @@ impl eframe::App for ServerApp {
             }
         }
 
-        let bar = |fill: Color32, x: i8, y: i8| egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(x, y));
+        let bar = |fill: Color32, x: i8, y: i8| {
+            egui::Frame::NONE.fill(fill).inner_margin(egui::Margin::symmetric(x, y))
+        };
 
         egui::Panel::top("header")
             .frame(bar(c_surface(), 14, 9))
@@ -1779,13 +1879,17 @@ impl eframe::App for ServerApp {
             .resizable(false)
             .exact_size(SHARE_W)
             .show_inside(ui, |ui| self.ui_sharing(ui));
-        egui::CentralPanel::default().frame(bar(c_bg(), 14, 12)).show_inside(ui, |ui| match self.view {
-            MainView::Settings => self.ui_settings(ui),
-            MainView::AddDevice => self.ui_add_device(ui, false),
-            // A server that has never had a device has nothing to mix: teach the first
-            // connection in that space instead of showing an empty list.
-            MainView::Devices if rows.is_empty() && self.known.is_empty() => self.ui_add_device(ui, true),
-            MainView::Devices => self.ui_devices(ui, &rows, &live),
+        egui::CentralPanel::default().frame(bar(c_bg(), 14, 12)).show_inside(ui, |ui| {
+            match self.view {
+                MainView::Settings => self.ui_settings(ui),
+                MainView::AddDevice => self.ui_add_device(ui, false),
+                // A server that has never had a device has nothing to mix: teach the first
+                // connection in that space instead of showing an empty list.
+                MainView::Devices if rows.is_empty() && self.known.is_empty() => {
+                    self.ui_add_device(ui, true)
+                }
+                MainView::Devices => self.ui_devices(ui, &rows, &live),
+            }
         });
 
         // Deliver any changed volume / sync, move a calibration run along, save what changed.
@@ -1796,7 +1900,11 @@ impl eframe::App for ServerApp {
         // Repaint often enough for the meter to look alive while there is sound, and lazily
         // otherwise: counts, health lines and the chip only need about a second's resolution.
         let moving = self.meter[0].max(self.meter[1]) > 0.0;
-        ctx.request_repaint_after(Duration::from_millis(if moving || self.calibrating { 66 } else { 500 }));
+        ctx.request_repaint_after(Duration::from_millis(if moving || self.calibrating {
+            66
+        } else {
+            500
+        }));
     }
 }
 

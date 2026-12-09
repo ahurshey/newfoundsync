@@ -19,12 +19,8 @@ pub enum Resolution {
 
 impl Resolution {
     /// All presets, low→high (for building the toggle).
-    pub const ALL: [Resolution; 4] = [
-        Resolution::P720,
-        Resolution::P1080,
-        Resolution::P1440,
-        Resolution::P2160,
-    ];
+    pub const ALL: [Resolution; 4] =
+        [Resolution::P720, Resolution::P1080, Resolution::P1440, Resolution::P2160];
 
     /// (width, height) in pixels.
     pub fn dims(self) -> (u32, u32) {
@@ -217,11 +213,7 @@ pub struct VideoConfig {
 impl Default for VideoConfig {
     fn default() -> Self {
         // A safe, widely-deployable default; users dial up to 4K60.
-        VideoConfig {
-            resolution: Resolution::P1080,
-            fps: Fps::F30,
-            quality_pct: 100,
-        }
+        VideoConfig { resolution: Resolution::P1080, fps: Fps::F30, quality_pct: 100 }
     }
 }
 
@@ -359,10 +351,12 @@ mod tests {
                 let (w, h) = fit_dims(sw, sh, res);
                 assert_eq!(w % 2, 0, "{sw}x{sh}@{res:?} -> width {w} is odd");
                 assert_eq!(h % 2, 0, "{sw}x{sh}@{res:?} -> height {h} is odd");
-                assert!((w as u64) * (h as u64) <= {
-                    let (bw, bh) = res.dims();
-                    bw as u64 * bh as u64
-                });
+                assert!(
+                    (w as u64) * (h as u64) <= {
+                        let (bw, bh) = res.dims();
+                        bw as u64 * bh as u64
+                    }
+                );
             }
         }
     }
@@ -417,14 +411,18 @@ mod tests {
 
     #[test]
     fn bitrate_scales_and_clamps() {
-        let lo = VideoConfig { resolution: Resolution::P720, fps: Fps::F30, quality_pct: 100 }.suggested_bitrate_kbps();
-        let hi = VideoConfig { resolution: Resolution::P2160, fps: Fps::F60, quality_pct: 100 }.suggested_bitrate_kbps();
+        let lo = VideoConfig { resolution: Resolution::P720, fps: Fps::F30, quality_pct: 100 }
+            .suggested_bitrate_kbps();
+        let hi = VideoConfig { resolution: Resolution::P2160, fps: Fps::F60, quality_pct: 100 }
+            .suggested_bitrate_kbps();
         assert!(lo < hi);
         assert!((1_000..=80_000).contains(&lo));
         assert!((1_000..=80_000).contains(&hi));
         // Quality scaling: higher pct → higher bitrate.
-        let hq = VideoConfig { resolution: Resolution::P1080, fps: Fps::F60, quality_pct: 200 }.suggested_bitrate_kbps();
-        let lq = VideoConfig { resolution: Resolution::P1080, fps: Fps::F60, quality_pct: 50 }.suggested_bitrate_kbps();
+        let hq = VideoConfig { resolution: Resolution::P1080, fps: Fps::F60, quality_pct: 200 }
+            .suggested_bitrate_kbps();
+        let lq = VideoConfig { resolution: Resolution::P1080, fps: Fps::F60, quality_pct: 50 }
+            .suggested_bitrate_kbps();
         assert!(hq > lq);
     }
 

@@ -94,10 +94,10 @@ impl Encoder {
         match kind {
             CodecKind::Pcm => Ok(Encoder::Pcm),
             CodecKind::Opus => {
-                let mut enc = OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)
-                    .context("create opus encoder")?;
-                enc.set_bitrate(Bitrate::BitsPerSecond(bitrate_bps))
-                    .context("set opus bitrate")?;
+                let mut enc =
+                    OpusEncoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)
+                        .context("create opus encoder")?;
+                enc.set_bitrate(Bitrate::BitsPerSecond(bitrate_bps)).context("set opus bitrate")?;
                 Ok(Encoder::Opus(enc))
             }
         }
@@ -168,9 +168,7 @@ impl Decoder {
             Decoder::Pcm => pcm_from_bytes(payload),
             Decoder::Opus(dec) => {
                 let mut out = vec![0i16; FRAME_SAMPLE_COUNT];
-                let n = dec
-                    .decode(Some(payload), &mut out[..], false)
-                    .context("opus decode")?;
+                let n = dec.decode(Some(payload), &mut out[..], false).context("opus decode")?;
                 out.truncate(n * CHANNELS);
                 Ok(out)
             }
@@ -250,9 +248,8 @@ mod tests {
         assert_eq!(enc.kind(), CodecKind::Opus);
 
         // A non-silent 1 kHz-ish tone frame.
-        let frame: Vec<i16> = (0..FRAME_SAMPLE_COUNT)
-            .map(|i| ((i as f32 * 0.13).sin() * 8000.0) as i16)
-            .collect();
+        let frame: Vec<i16> =
+            (0..FRAME_SAMPLE_COUNT).map(|i| ((i as f32 * 0.13).sin() * 8000.0) as i16).collect();
 
         let payload = enc.encode(&frame).expect("encode");
         assert!(

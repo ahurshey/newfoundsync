@@ -82,10 +82,7 @@ fn update(edit: impl FnOnce(&mut BTreeMap<String, String>)) -> Result<(), String
 
 /// The saved HTTP port, if a valid one was previously stored. `None` ⇒ caller uses the default.
 pub fn load_port() -> Option<u16> {
-    load_all()
-        .get("port")
-        .and_then(|v| v.parse::<u16>().ok())
-        .filter(|&n| n != 0)
+    load_all().get("port").and_then(|v| v.parse::<u16>().ok()).filter(|&n| n != 0)
 }
 
 /// Persist the chosen HTTP port (preserving other settings).
@@ -193,7 +190,9 @@ const DEVICE_PREFIX: &str = "dev.";
 /// The id is chosen by the browser and arrives over the LAN, so it is untrusted: anything that is not
 /// a short plain token is simply not remembered, rather than escaped and written into the file.
 pub fn device_id_ok(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    !id.is_empty()
+        && id.len() <= 64
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn encode_device(m: &DeviceMemo) -> String {
@@ -252,7 +251,14 @@ mod tests {
     use super::*;
 
     fn memo(name: &str) -> DeviceMemo {
-        DeviceMemo { name: name.into(), custom_name: true, vol: 0.85, trim_ms: -35, muted: true, last_seen: 1_795_000_000 }
+        DeviceMemo {
+            name: name.into(),
+            custom_name: true,
+            vol: 0.85,
+            trim_ms: -35,
+            muted: true,
+            last_seen: 1_795_000_000,
+        }
     }
 
     #[test]

@@ -1,0 +1,7 @@
+# Closest to the hand-written style already in the repo (100-column lines, short items kept on
+# one line). CI enforces it with `cargo fmt --all --check`.
+max_width = 100
+use_small_heuristics = "Max"
+# Module declarations carry the comment explaining their cfg gate; reordering them detaches those
+# comments from the module they describe.
+reorder_modules = false

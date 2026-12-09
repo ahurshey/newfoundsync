@@ -37,10 +37,10 @@ mod view;
 // Both platforms now supply `sessions::{AudioApp, list_sources}` — Windows from a window/session
 // enumeration, Linux from the live PulseAudio sink-input list. Same types, different semantics
 // (see capture/linux_sessions.rs); the picker below is written to tolerate both.
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use crate::capture::sessions::{self, AudioApp};
 #[cfg(target_os = "linux")]
 use crate::capture::pulse::{self, RouteSnapshot};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::capture::sessions::{self, AudioApp};
 
 /// How often the "send to the output device" list is re-read while its source is selected.
 ///
@@ -93,12 +93,8 @@ enum VideoSourceKind {
 }
 
 // (display label, parse token)
-const RES_LABELS: [(&str, &str); 4] = [
-    ("720p", "720p"),
-    ("1080p", "1080p"),
-    ("1440p", "1440p"),
-    ("2160p (4K)", "2160p"),
-];
+const RES_LABELS: [(&str, &str); 4] =
+    [("720p", "720p"), ("1080p", "1080p"), ("1440p", "1440p"), ("2160p (4K)", "2160p")];
 const ENC_LABELS: [(&str, &str); 2] = [("AV1", "av1"), ("VP9", "vp9")];
 
 /// What each codec is actually FOR, shown on hover. Both are royalty-free — that is why these are
@@ -233,18 +229,24 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
         let cast = cast.clone();
         // The Android TV app's plain-HTTP port (search + sound-only fallback), next to the main one.
         let tv_addr = SocketAddr::from(([0, 0, 0, 0], webserver::tv_port(port)));
-        std::thread::Builder::new()
-            .name("web-server".into())
-            .spawn(move || match tokio::runtime::Runtime::new() {
+        std::thread::Builder::new().name("web-server".into()).spawn(move || {
+            match tokio::runtime::Runtime::new() {
                 Ok(rt) => {
-                    if let Err(e) =
-                        rt.block_on(webserver::run(state_rx, clients, clients_reg, cast, addr, true, Some(tv_addr)))
-                    {
+                    if let Err(e) = rt.block_on(webserver::run(
+                        state_rx,
+                        clients,
+                        clients_reg,
+                        cast,
+                        addr,
+                        true,
+                        Some(tv_addr),
+                    )) {
                         tracing::error!("web server exited: {e:#}");
                     }
                 }
                 Err(e) => tracing::error!("tokio runtime: {e}"),
-            })?;
+            }
+        })?;
     }
 
     let url = connect_url(port);
@@ -269,7 +271,11 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
             // the picker renders as disabled but apply() still acts on, asking for video the server
             // then silently drops. Normalize here, at the seed, so the state is unrepresentable —
             // same rule the VP9 `enc_idx` seed follows just below.
-            #[cfg(not(any(target_os = "windows", all(target_os = "linux", feature = "linux-capture"), all(target_os = "macos", feature = "mac-capture"))))]
+            #[cfg(not(any(
+                target_os = "windows",
+                all(target_os = "linux", feature = "linux-capture"),
+                all(target_os = "macos", feature = "mac-capture")
+            )))]
             let kind = if kind == VideoSourceKind::Screen { VideoSourceKind::Off } else { kind };
             (kind, res_to_idx(v.resolution), v.fps == Fps::F60)
         }
@@ -325,7 +331,8 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
         .map(|z| z.clamp(ZOOM_MIN, ZOOM_MAX))
         .unwrap_or(1.0);
     LIGHT_THEME.store(crate::settings::get("theme").as_deref() == Some("light"), Ordering::Relaxed);
-    let last_local_source = if source == SourceKind::WebUplink { SourceKind::AllApps } else { source };
+    let last_local_source =
+        if source == SourceKind::WebUplink { SourceKind::AllApps } else { source };
 
     let mut app = ServerApp {
         server_name,
@@ -377,7 +384,11 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
         bitrate: init.bitrate,
         source,
         last_local_source,
-        last_local_video: if video_kind == VideoSourceKind::WebCast { VideoSourceKind::Off } else { video_kind },
+        last_local_video: if video_kind == VideoSourceKind::WebCast {
+            VideoSourceKind::Off
+        } else {
+            video_kind
+        },
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         apps: Vec::new(),
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -448,7 +459,9 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
         .with_app_id(APP_ID);
     // X11 and Windows DO take a pixel icon from the client — Wayland ignores this one. Keep both:
     // the app must look right under either session type.
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../branding/icon-256.png")) {
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../../../branding/icon-256.png"))
+    {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
     let options = eframe::NativeOptions {
@@ -514,25 +527,123 @@ pub fn run(port: u16, server_name: String, init: InitialConfig) -> Result<()> {
 // flips LIGHT_THEME and every colour below switches, mirroring the web client's two themes. ----
 static LIGHT_THEME: AtomicBool = AtomicBool::new(false); // false = dark (default)
 #[inline]
-fn lt() -> bool { LIGHT_THEME.load(Ordering::Relaxed) }
-fn c_bg() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xf4, 0xf6, 0xfa) } else { egui::Color32::from_rgb(0x0b, 0x0f, 0x15) } }
-fn c_surface() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xff, 0xff, 0xff) } else { egui::Color32::from_rgb(0x16, 0x1c, 0x26) } }
-fn c_surface_alt() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xee, 0xf1, 0xf6) } else { egui::Color32::from_rgb(0x1d, 0x25, 0x31) } }
-fn c_border() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xd6, 0xdd, 0xe6) } else { egui::Color32::from_rgb(0x2a, 0x33, 0x40) } }
-fn c_text() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x16, 0x20, 0x2e) } else { egui::Color32::from_rgb(0xe8, 0xee, 0xf5) } }
-fn c_text2() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x3a, 0x46, 0x57) } else { egui::Color32::from_rgb(0xc9, 0xd4, 0xe0) } }
-fn c_dim() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x5c, 0x68, 0x78) } else { egui::Color32::from_rgb(0x94, 0xa1, 0xb2) } }
-fn c_accent() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x25, 0x63, 0xeb) } else { egui::Color32::from_rgb(0x3b, 0x8e, 0xff) } }
-fn c_accent_hi() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x1d, 0x4e, 0xd8) } else { egui::Color32::from_rgb(0x5a, 0xa2, 0xff) } }
-fn c_ok() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0x1a, 0x9c, 0x3e) } else { egui::Color32::from_rgb(0x3f, 0xb9, 0x50) } }
-fn c_err() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xd1, 0x2d, 0x24) } else { egui::Color32::from_rgb(0xf8, 0x51, 0x49) } }
-fn c_warn() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xb9, 0x78, 0x1a) } else { egui::Color32::from_rgb(0xd8, 0xa5, 0x31) } }
+fn lt() -> bool {
+    LIGHT_THEME.load(Ordering::Relaxed)
+}
+fn c_bg() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xf4, 0xf6, 0xfa)
+    } else {
+        egui::Color32::from_rgb(0x0b, 0x0f, 0x15)
+    }
+}
+fn c_surface() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xff, 0xff, 0xff)
+    } else {
+        egui::Color32::from_rgb(0x16, 0x1c, 0x26)
+    }
+}
+fn c_surface_alt() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xee, 0xf1, 0xf6)
+    } else {
+        egui::Color32::from_rgb(0x1d, 0x25, 0x31)
+    }
+}
+fn c_border() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xd6, 0xdd, 0xe6)
+    } else {
+        egui::Color32::from_rgb(0x2a, 0x33, 0x40)
+    }
+}
+fn c_text() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x16, 0x20, 0x2e)
+    } else {
+        egui::Color32::from_rgb(0xe8, 0xee, 0xf5)
+    }
+}
+fn c_text2() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x3a, 0x46, 0x57)
+    } else {
+        egui::Color32::from_rgb(0xc9, 0xd4, 0xe0)
+    }
+}
+fn c_dim() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x5c, 0x68, 0x78)
+    } else {
+        egui::Color32::from_rgb(0x94, 0xa1, 0xb2)
+    }
+}
+fn c_accent() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x25, 0x63, 0xeb)
+    } else {
+        egui::Color32::from_rgb(0x3b, 0x8e, 0xff)
+    }
+}
+fn c_accent_hi() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x1d, 0x4e, 0xd8)
+    } else {
+        egui::Color32::from_rgb(0x5a, 0xa2, 0xff)
+    }
+}
+fn c_ok() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0x1a, 0x9c, 0x3e)
+    } else {
+        egui::Color32::from_rgb(0x3f, 0xb9, 0x50)
+    }
+}
+fn c_err() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xd1, 0x2d, 0x24)
+    } else {
+        egui::Color32::from_rgb(0xf8, 0x51, 0x49)
+    }
+}
+fn c_warn() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xb9, 0x78, 0x1a)
+    } else {
+        egui::Color32::from_rgb(0xd8, 0xa5, 0x31)
+    }
+}
 // Tinted grounds for a status chip, a banner or the selected option: the semantic colour at low
 // strength, so the text colour above still reads on it in both themes.
-fn c_ok_bg() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xe6, 0xf5, 0xea) } else { egui::Color32::from_rgb(0x14, 0x30, 0x1c) } }
-fn c_err_bg() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xfd, 0xec, 0xea) } else { egui::Color32::from_rgb(0x3b, 0x1f, 0x1f) } }
-fn c_warn_bg() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xfb, 0xf3, 0xe2) } else { egui::Color32::from_rgb(0x36, 0x2b, 0x14) } }
-fn c_accent_bg() -> egui::Color32 { if lt() { egui::Color32::from_rgb(0xe8, 0xef, 0xfd) } else { egui::Color32::from_rgb(0x16, 0x29, 0x4a) } }
+fn c_ok_bg() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xe6, 0xf5, 0xea)
+    } else {
+        egui::Color32::from_rgb(0x14, 0x30, 0x1c)
+    }
+}
+fn c_err_bg() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xfd, 0xec, 0xea)
+    } else {
+        egui::Color32::from_rgb(0x3b, 0x1f, 0x1f)
+    }
+}
+fn c_warn_bg() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xfb, 0xf3, 0xe2)
+    } else {
+        egui::Color32::from_rgb(0x36, 0x2b, 0x14)
+    }
+}
+fn c_accent_bg() -> egui::Color32 {
+    if lt() {
+        egui::Color32::from_rgb(0xe8, 0xef, 0xfd)
+    } else {
+        egui::Color32::from_rgb(0x16, 0x29, 0x4a)
+    }
+}
 
 /// Build the egui visuals for the CURRENT theme (dark or light). Called at startup and again
 /// whenever the header toggle flips `LIGHT_THEME`, so the whole window re-themes live.
@@ -552,9 +663,17 @@ fn theme_visuals() -> egui::Visuals {
 
     // Hover/active surface tints differ per theme (darker-lift on dark, gentle shade on light).
     let (hover_bg, hover_stroke, active_bg) = if light {
-        (Color32::from_rgb(0xe2, 0xe8, 0xf2), Color32::from_rgb(0xc2, 0xcd, 0xdb), Color32::from_rgb(0xd5, 0xdf, 0xf0))
+        (
+            Color32::from_rgb(0xe2, 0xe8, 0xf2),
+            Color32::from_rgb(0xc2, 0xcd, 0xdb),
+            Color32::from_rgb(0xd5, 0xdf, 0xf0),
+        )
     } else {
-        (Color32::from_rgb(0x24, 0x30, 0x44), Color32::from_rgb(0x34, 0x40, 0x4f), Color32::from_rgb(0x2a, 0x38, 0x50))
+        (
+            Color32::from_rgb(0x24, 0x30, 0x44),
+            Color32::from_rgb(0x34, 0x40, 0x4f),
+            Color32::from_rgb(0x2a, 0x38, 0x50),
+        )
     };
     let cr = CornerRadius::from(8);
     let w = &mut v.widgets;
@@ -620,9 +739,8 @@ const QUALITY_PRESETS: [(&str, CodecKind, i32); 6] = [
 
 /// The address devices open, from this machine's current LAN IP.
 fn connect_url(port: u16) -> String {
-    let lan = net::primary_lan_ipv4()
-        .map(|ip| ip.to_string())
-        .unwrap_or_else(|| "<this-pc>".into());
+    let lan =
+        net::primary_lan_ipv4().map(|ip| ip.to_string()).unwrap_or_else(|| "<this-pc>".into());
     format!("https://{lan}:{port}")
 }
 
@@ -659,9 +777,7 @@ fn open_url(url: &str) {
         #[cfg(target_os = "windows")]
         {
             // `cmd /C start "" "<url>"` hands the URL to the default protocol handler.
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", url])
-                .spawn()
+            std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
         }
         #[cfg(target_os = "macos")]
         {
@@ -759,7 +875,8 @@ fn control_loop(
 ) {
     while let Ok(opts) = cmd_rx.recv() {
         starting.store(true, Ordering::Relaxed);
-        status.lock().unwrap().waiting_on_portal = opens_portal(opts.video.is_some(), opts.capture_source);
+        status.lock().unwrap().waiting_on_portal =
+            opens_portal(opts.video.is_some(), opts.capture_source);
         match media::start(opts) {
             Ok(m) => {
                 let _ = tx.send(Arc::new(StreamState::from_media(&m)));
@@ -1017,7 +1134,8 @@ impl ServerApp {
         // A fixed reference seed (any value — reference + followers just have to agree).
         const REF_SEED: u32 = 0x9e37_79b9;
         if let Ok(mut reg) = self.clients_reg.lock() {
-            let mut ids: Vec<u64> = reg.values().filter(|e| e.identified).map(|e| e.conn_id).collect();
+            let mut ids: Vec<u64> =
+                reg.values().filter(|e| e.identified).map(|e| e.conn_id).collect();
             if ids.len() < 2 {
                 return false;
             }
@@ -1037,7 +1155,8 @@ impl ServerApp {
                         m
                     };
                     let _ = e.ctrl_tx.send(msg);
-                    e.calib_status = if id == ref_id { "reference".into() } else { "queued…".into() };
+                    e.calib_status =
+                        if id == ref_id { "reference".into() } else { "queued…".into() };
                 }
             }
         } else {
@@ -1145,7 +1264,10 @@ impl ServerApp {
                     }
                 }
                 None => {
-                    self.known.insert(r.stable_id.clone(), KnownDevice { name: r.name.clone(), last_seen: now });
+                    self.known.insert(
+                        r.stable_id.clone(),
+                        KnownDevice { name: r.name.clone(), last_seen: now },
+                    );
                     self.devices_dirty = true;
                 }
             }
@@ -1325,8 +1447,9 @@ impl ServerApp {
         let Some(a) = &self.applied else { return 0 };
         let c = self.current_config();
         let mut n = 0;
-        n += (a.source != c.source || a.selected_pid != c.selected_pid || a.silent_local != c.silent_local)
-            as usize;
+        n += (a.source != c.source
+            || a.selected_pid != c.selected_pid
+            || a.silent_local != c.silent_local) as usize;
         #[cfg(target_os = "windows")]
         let window_changed = a.video_hwnd != c.video_hwnd;
         #[cfg(not(target_os = "windows"))]
@@ -1360,7 +1483,8 @@ impl ServerApp {
         self.source = a.source;
         self.selected_pid = a.selected_pid;
         self.silent_local = a.silent_local;
-        self.selected_name = if a.selected_pid.is_some() { self.applied_audio_name.clone() } else { String::new() };
+        self.selected_name =
+            if a.selected_pid.is_some() { self.applied_audio_name.clone() } else { String::new() };
         self.video_kind = a.video_kind;
         #[cfg(target_os = "windows")]
         {
@@ -1580,7 +1704,8 @@ impl ServerApp {
             let release = std::mem::take(&mut r.release);
             let (tx, rx) = mpsc::channel();
             let spawned = std::thread::Builder::new().name("app-routing".into()).spawn(move || {
-                let _ = tx.send(pulse::sync_routes(&wanted, &release).map_err(|e| format!("{e:#}")));
+                let _ =
+                    tx.send(pulse::sync_routes(&wanted, &release).map_err(|e| format!("{e:#}")));
             });
             if spawned.is_ok() {
                 r.rx = Some(rx);
@@ -1675,7 +1800,8 @@ impl ServerApp {
             encode_device: self.encode_device,
         };
         self.starting.store(true, Ordering::Relaxed);
-        self.status.lock().unwrap().waiting_on_portal = opens_portal(opts.video.is_some(), opts.capture_source);
+        self.status.lock().unwrap().waiting_on_portal =
+            opens_portal(opts.video.is_some(), opts.capture_source);
         let _ = self.cmd_tx.send(opts);
         // The new baseline for "changes pending" — and the old one, in case this switch fails.
         self.applied_before = self.applied.take();
@@ -1716,10 +1842,8 @@ impl ServerApp {
     /// in step. Cheap enough to call on every frame of a drag — it is two stores.
     fn apply_av_offset(&mut self, ms: i32) {
         self.av_offset_ms = ms.clamp(-500, 500);
-        self.av_offset_ns.store(
-            self.av_offset_ms as i64 * 1_000_000,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        self.av_offset_ns
+            .store(self.av_offset_ms as i64 * 1_000_000, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Persist the current offset. Split from [`Self::apply_av_offset`] because saving is a
@@ -1730,7 +1854,6 @@ impl ServerApp {
             tracing::debug!("could not save the A/V offset: {e}");
         }
     }
-
 }
 
 #[cfg(test)]

@@ -90,7 +90,8 @@ impl PulseCapture {
     where
         F: FnMut(&[i16]) + Send + 'static,
     {
-        let monitor = default_sink_monitor().context("resolve the default sink's monitor source")?;
+        let monitor =
+            default_sink_monitor().context("resolve the default sink's monitor source")?;
         // Capturing a dummy sink is indistinguishable from a working capture by every signal the
         // server has: the stream runs, frames arrive on a perfect 20 ms cadence, audioFrames climbs,
         // clients connect and report "playing". Observed in the field — a server showing
@@ -120,11 +121,7 @@ impl PulseCapture {
         tracing::info!("[capture] Linux monitor capture active: {monitor}");
         // The GUI renders this verbatim as "Serving: …". For the dummy sink say so in words rather
         // than leaving "auto_null.monitor" to be decoded by the reader.
-        let device_name = if dummy {
-            format!("{monitor}  {}", super::DUMMY_TAG)
-        } else {
-            monitor
-        };
+        let device_name = if dummy { format!("{monitor}  {}", super::DUMMY_TAG) } else { monitor };
         Self::spawn_reader(simple, device_name, None, on_frame)
     }
 
@@ -215,7 +212,9 @@ impl PulseCapture {
                     // "is the monitor actually carrying sound?" check (0 = silence, not a failure).
                     reads += 1;
                     if reads % 100 == 0 {
-                        tracing::debug!("pulse monitor: {reads} reads ok, recent peak={peak}/32767");
+                        tracing::debug!(
+                            "pulse monitor: {reads} reads ok, recent peak={peak}/32767"
+                        );
                         peak = 0;
                     }
                     on_frame(&samples);
@@ -281,9 +280,9 @@ impl PulseCapture {
                     // worst possible failure here, because capture still "works": the UI says the
                     // app's name, frames flow, listeners hear audio. It would just be everyone's
                     // audio, broadcast to the LAN, with nothing on screen to say so.
-                    stream
-                        .set_monitor_stream(target.index)
-                        .map_err(|e| anyhow!("filter capture to sink-input {}: {e:?}", target.index))?;
+                    stream.set_monitor_stream(target.index).map_err(|e| {
+                        anyhow!("filter capture to sink-input {}: {e:?}", target.index)
+                    })?;
                     // Same 20 ms fragment the whole-system path asks for. Without it this path gets
                     // the server default (~340 ms on a monitor source) and the burst below re-blocks
                     // it into ~17 frames emitted back-to-back, all claiming nearly one instant.
@@ -404,7 +403,9 @@ impl PulseCapture {
                     if had_data {
                         // Real audio resets the clock; padding only starts after a fresh grace period.
                         if padding {
-                            tracing::info!("[capture] per-app: audio resumed, stopped padding silence");
+                            tracing::info!(
+                                "[capture] per-app: audio resumed, stopped padding silence"
+                            );
                             padding = false;
                         }
                         next_due = Instant::now() + quiet_grace;
@@ -793,7 +794,8 @@ fn connect_pulse_as_manager(app_name: &str) -> Result<PulseConn> {
 }
 
 fn connect_pulse_with(app_name: &str, manager: bool) -> Result<PulseConn> {
-    let mut mainloop = Mainloop::new().ok_or_else(|| anyhow!("PulseAudio mainloop alloc failed"))?;
+    let mut mainloop =
+        Mainloop::new().ok_or_else(|| anyhow!("PulseAudio mainloop alloc failed"))?;
     let context = if manager {
         let mut props = pulse::proplist::Proplist::new()
             .ok_or_else(|| anyhow!("PulseAudio proplist alloc failed"))?;
@@ -992,7 +994,8 @@ pub struct RouteSnapshot {
 }
 
 /// Media names that say nothing about which application this is.
-const GENERIC_MEDIA_NAMES: [&str; 4] = ["playback", "playback stream", "audiostream", "audio stream"];
+const GENERIC_MEDIA_NAMES: [&str; 4] =
+    ["playback", "playback stream", "audiostream", "audio stream"];
 
 /// A media name cut down to something a checkbox label can carry. Command-line players report the
 /// whole path of the file they are playing; the file's own name is the part that identifies it.
@@ -1126,7 +1129,11 @@ pub fn sync_routes(wanted: &[String], release: &[String]) -> Result<RouteSnapsho
             refused.join(", ")
         ));
     }
-    Ok(RouteSnapshot { device_live: true, apps: group_routed_apps(&streams, Some(device)), problem })
+    Ok(RouteSnapshot {
+        device_live: true,
+        apps: group_routed_apps(&streams, Some(device)),
+        problem,
+    })
 }
 
 /// Where a released stream goes: the default output — unless the operator made the output device
@@ -1331,11 +1338,11 @@ mod tests {
     #[test]
     fn moves_only_what_is_in_the_wrong_place() {
         let streams = [
-            stream(1, SPEAKERS, "mpv", "Finamp"),     // wanted, not there yet
-            stream(2, DEVICE, "mpv", "Finamp"),       // wanted, already there
-            stream(3, DEVICE, "Firefox", "a video"),  // released, still there
+            stream(1, SPEAKERS, "mpv", "Finamp"),    // wanted, not there yet
+            stream(2, DEVICE, "mpv", "Finamp"),      // wanted, already there
+            stream(3, DEVICE, "Firefox", "a video"), // released, still there
             stream(4, SPEAKERS, "Firefox", "a song"), // released, already gone
-            stream(5, DEVICE, "Spotify", ""),         // sent by the system mixer: not ours to touch
+            stream(5, DEVICE, "Spotify", ""),        // sent by the system mixer: not ours to touch
         ];
         let moves =
             plan_route_moves(&streams, DEVICE, &["mpv".to_string()], &["Firefox".to_string()]);

@@ -2,6 +2,8 @@
 name = "newfoundsync"
 version = "0.1.5"
 edition = "2021"
+# Floor, not the pin (that is rust-toolchain.toml): eframe 0.34 needs 1.92.
+rust-version = "1.92"
 license = "GPL-3.0-or-later"
 description = "Lightweight LAN audio sharing with tight multiroom sync (desktop)"
 

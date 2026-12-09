@@ -17,15 +17,14 @@ use windows::core::{Interface, BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, TRUE};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Media::Audio::{
-    eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2,
-    IAudioSessionEnumerator, IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
+    eMultimedia, eRender, AudioSessionStateExpired, IAudioSessionControl2, IAudioSessionEnumerator,
+    IAudioSessionManager2, IMMDeviceEnumerator, MMDeviceEnumerator,
 };
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
@@ -102,6 +101,8 @@ fn build_sources(exclude_pid: u32) -> Vec<AudioApp> {
 
 fn enumerate_sessions(exclude_pid: u32) -> Vec<AudioApp> {
     let mut apps: Vec<AudioApp> = Vec::new();
+    // SAFETY: COM is initialised on this thread first, and every interface below is created, used
+    // and released on it; the calls are plain WASAPI/COM methods on those live interfaces.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let result = (|| -> windows::core::Result<()> {
@@ -158,10 +159,9 @@ fn enumerate_sessions(exclude_pid: u32) -> Vec<AudioApp> {
 
 /// List visible top-level windows with a title (for "share this window/app").
 fn enumerate_windows(exclude_pid: u32) -> Vec<AudioApp> {
-    let mut ctx = EnumCtx {
-        exclude_pid,
-        out: Vec::new(),
-    };
+    let mut ctx = EnumCtx { exclude_pid, out: Vec::new() };
+    // SAFETY: EnumWindows calls `enum_proc` synchronously, before returning, so the `&mut ctx`
+    // smuggled through LPARAM is live and exclusively ours for every callback.
     unsafe {
         let _ = EnumWindows(Some(enum_proc), LPARAM(&mut ctx as *mut EnumCtx as isize));
     }
@@ -173,6 +173,10 @@ struct EnumCtx {
     out: Vec<AudioApp>,
 }
 
+/// # Safety
+///
+/// Only for `enumerate_windows`'s EnumWindows call: `lparam` must be a `*mut EnumCtx` that is live
+/// and not otherwise borrowed while EnumWindows runs.
 unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     // Never let a panic unwind across the EnumWindows (C) callback boundary.
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -243,6 +247,9 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 
 /// Friendly name for a PID = its executable's file stem (e.g. "Spotify", "chrome").
 fn process_name(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed on every path that opened it (CloseHandle runs before the `?`),
+    // and QueryFullProcessImageNameW writes at most `size` u16s into `buf`, then sets `size` to the
+    // number written, which therefore bounds the slice.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 512];

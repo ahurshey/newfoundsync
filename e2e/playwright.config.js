@@ -58,31 +58,46 @@ module.exports = defineConfig({
     baseURL: BASE,
     trace: 'retain-on-failure',
     video: 'retain-on-failure',
-    // Headless browsers need these so the app's audio-unlock + calibration/cast getUserMedia paths
-    // don't stall on a permission prompt or autoplay gate.
-    launchOptions: {
-      args: IS_WIN
-        ? [
-            '--autoplay-policy=no-user-gesture-required',
-            '--use-fake-ui-for-media-stream',
-            '--use-fake-device-for-media-stream',
-          ]
-        : [
+  },
+  // Each engine gets its own way past the autoplay gate and the getUserMedia permission prompt, so the
+  // app's audio-unlock and calibration/cast paths don't stall headless. The flags are per engine
+  // because they are not portable: WebKit refuses to launch at all on an unknown Chromium switch
+  // ("Unknown option --autoplay-policy"), and Firefox ignores them and keeps blocking audio.
+  projects: [
+    {
+      name: 'chromium',
+      use: {
+        ...devices['Desktop Chrome'],
+        launchOptions: {
+          args: [
             '--autoplay-policy=no-user-gesture-required',
             '--use-fake-ui-for-media-stream',
             '--use-fake-device-for-media-stream',
           ],
+        },
+      },
     },
-  },
-  projects: [
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
     // WebKit ≈ Safari's engine. It runs the shell / cache / service-worker / reload / idle lifecycle
     // (where the real breakage has lived) — closing the "only ever tested on Chrome" gap. Its
     // WebCodecs is incomplete, so the Start/decode smoke self-scopes to chromium (see smoke.spec.js).
+    // No launch flags: Playwright's WebKit takes none of these, and specs that need audio skip it.
     { name: 'webkit', use: { ...devices['Desktop Safari'] } },
-    // Firefox is supported in principle but hit a Windows-local `spawn UNKNOWN` launch error on the
-    // build box (works on Linux/CI). Re-enable after `npx playwright install firefox`:
-    // { name: 'firefox', use: { ...devices['Desktop Firefox'] } },
+    // Firefox runs in CI (Linux). On the Windows build box it once hit a local `spawn UNKNOWN`
+    // launch error; there, use --project=chromium (or webkit) instead of running everything.
+    {
+      name: 'firefox',
+      use: {
+        ...devices['Desktop Firefox'],
+        launchOptions: {
+          firefoxUserPrefs: {
+            'media.autoplay.default': 0, // 0 = allow audible autoplay
+            'media.autoplay.block-webaudio': false, // let an AudioContext start without a gesture
+            'media.navigator.streams.fake': true, // fake mic/camera
+            'media.navigator.permission.disabled': true, // no getUserMedia prompt
+          },
+        },
+      },
+    },
   ],
   // Boot the real server for the duration of the run, then kill it. `--capture web` (web-uplink relay)
   // needs NO local audio device, so this runs identically on the Windows build box and on headless

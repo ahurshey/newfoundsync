@@ -469,22 +469,32 @@ byte-identical output to the module. That's what guarantees the signal the refer
 template the follower *correlates* can never drift apart — and it fails loudly if any of those
 functions ever starts depending on module scope, which would break only in the worker.
 
-The browser suite boots the **real** server binary headless on localhost and drives Chromium
+The browser suite boots the **real** server binary headless on localhost and drives the browser
 against it, so it covers the shell/reload/service-worker lifecycle that has historically been the
 actual source of bugs. Build the release binary first — the harness launches
 `target/release/newfoundsync`.
 
-CI runs three jobs, which between them compile every configuration that ships:
+CI (`.github/workflows/ci.yml`) runs these jobs, which between them compile every configuration that
+ships, all on the Rust version `rust-toolchain.toml` pins:
 
 | Job | Covers |
 |---|---|
-| `cargo test + browser E2E (Linux)` | headless Linux build, the Rust suite, and Chromium E2E |
-| `cargo check with the GUI feature (Linux)` | `gui.rs` — the largest file in the repo |
-| `cargo test (Windows)` | WASAPI capture, the Media Foundation encoder, WGC screen capture |
+| `cargo test + browser E2E (Linux)` | headless Linux build, the Rust suite, the DSP tests, and E2E on Chromium, WebKit and Firefox |
+| `cargo clippy + fmt with the GUI feature (Linux)` | `gui.rs` (the largest file in the repo), plus `cargo fmt --check` |
+| `cargo test (Windows)` | WASAPI capture, the Media Foundation encoder, WGC screen capture: the Windows release's features |
+| `cargo clippy the SHIPPED Linux config` | the Flatpak's features: portal capture, hardware AV1, VP9 |
+| `cargo test + clippy the SHIPPED macOS config` | the `.pkg`'s `mac-capture`, then with VP9 |
+| `cargo deny (RustSec advisories)` | known-vulnerable crates in `Cargo.lock` |
+| `build the Android TV app` | `android/build.sh`, signed with a throwaway key; nothing uploaded |
+| `release versions agree` | crate, `Cargo.lock`, Flatpak metainfo and Android versions match |
 
-That last pair exists because CI used to build only Linux + `--no-default-features`, which skipped
-`gui.rs` and every Windows-gated module — half the Rust in the repo, so a borrow error in the largest
-file could ship green. VP9/libvpx stays out of CI by being an opt-in feature, so no job needs vcpkg.
+The Rust jobs run clippy, not just check: clippy's ordinary warnings are reported but not yet fatal,
+while an `unsafe` block without a `// SAFETY:` comment fails the build. CI used to build only Linux +
+`--no-default-features`, which skipped `gui.rs` and every Windows-gated module — half the Rust in the
+repo, so a borrow error in the largest file could ship green.
+
+To run the browser suite locally on one engine, as above, pass `--project=chromium` (or `webkit`,
+`firefox`) after installing that browser.
 
 ## Status
 

@@ -94,10 +94,8 @@ impl FfmpegAv1Encoder {
         if width == 0 || height == 0 || width % 2 != 0 || height % 2 != 0 {
             bail!("hardware AV1 requires non-zero, even dimensions ({width}x{height})");
         }
-        let mut backends = render_nodes()
-            .into_iter()
-            .map(HardwareBackend::Vaapi)
-            .collect::<Vec<_>>();
+        let mut backends =
+            render_nodes().into_iter().map(HardwareBackend::Vaapi).collect::<Vec<_>>();
         // A system can have NVIDIA character devices without a DRM render node. Try NVENC after
         // VA-API so Intel, AMD, and NVIDIA work without GPU-name heuristics. Older NVIDIA cards
         // merely reject this one-frame AV1 probe and Auto then selects SVT-AV1.
@@ -149,11 +147,7 @@ impl FfmpegAv1Encoder {
             "FFmpeg {} AV1 probe exited ({}){}",
             backend.describe(),
             output.status,
-            if diagnostic.is_empty() {
-                String::new()
-            } else {
-                format!(": {diagnostic}")
-            }
+            if diagnostic.is_empty() { String::new() } else { format!(": {diagnostic}") }
         );
     }
 
@@ -297,7 +291,10 @@ impl FfmpegAv1Encoder {
                         // More than one packet ready in a single tick: publish the newest and let the
                         // older one go, rather than growing a queue we can never drain faster than
                         // one per tick.
-                        tracing::debug!(bytes = dropped.len(), "ffmpeg: dropped a backlogged packet");
+                        tracing::debug!(
+                            bytes = dropped.len(),
+                            "ffmpeg: dropped a backlogged packet"
+                        );
                         self.take_capture_time();
                     }
                 }
@@ -334,8 +331,7 @@ impl FfmpegAv1Encoder {
                 // longer fails because it happens on another thread. Returning Err is what makes
                 // Auto's CPU fallback reachable on a driver wedge, and what makes GPU-only report a
                 // real failure instead of freezing on its last picture.
-                if self.since_packet > self.fps.max(1)
-                    && self.last_packet.elapsed() > OUTPUT_STALL
+                if self.since_packet > self.fps.max(1) && self.last_packet.elapsed() > OUTPUT_STALL
                 {
                     bail!(
                         "FFmpeg {} accepted {} frames over {:?} without encoding any: {}",
@@ -370,7 +366,15 @@ impl FfmpegAv1Encoder {
     fn diagnostics(&self) -> String {
         self.stderr
             .lock()
-            .map(|text| if text.is_empty() { "no FFmpeg diagnostic".to_string() } else { text.clone() })
+            .map(
+                |text| {
+                    if text.is_empty() {
+                        "no FFmpeg diagnostic".to_string()
+                    } else {
+                        text.clone()
+                    }
+                },
+            )
             .unwrap_or_else(|_| "FFmpeg diagnostic lock poisoned".to_string())
     }
 }
@@ -391,7 +395,8 @@ impl Drop for FfmpegAv1Encoder {
             let _ = self.child.kill();
         }
         let _ = self.child.wait();
-        for thread in [self.writer_thread.take(), self.stdout_thread.take(), self.stderr_thread.take()]
+        for thread in
+            [self.writer_thread.take(), self.stdout_thread.take(), self.stderr_thread.take()]
         {
             if let Some(thread) = thread {
                 let _ = thread.join();

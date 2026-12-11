@@ -499,8 +499,22 @@ pub fn calib_stop_msg() -> Vec<u8> {
     calib_role_msg(CALIB_ROLE_IDLE, 0, 0, 0)
 }
 
+/// Longest device name kept from a HELLO, in characters (matches what settings persists).
+const MAX_CLIENT_NAME_CHARS: usize = 64;
+/// Longest calibration status line kept from a client, in characters.
+const MAX_CALIB_STATUS_CHARS: usize = 256;
+
+/// Decode client-supplied text for display: lossy UTF-8, control characters dropped, at most
+/// `max_chars` characters. Only a prefix of the bytes is decoded, so an 8 MiB message costs nothing.
+/// The GUI lays these strings out every frame and `/status` embeds them, so they must stay small.
+fn client_text(bytes: &[u8], max_chars: usize) -> String {
+    let prefix = &bytes[..bytes.len().min(max_chars * 4)]; // a char is at most 4 UTF-8 bytes
+    String::from_utf8_lossy(prefix).chars().filter(|c| !c.is_control()).take(max_chars).collect()
+}
+
 /// Parse a HELLO payload `[0x21][id_len: u8][stable_id][name …]` → (stable_id, name).
-/// Returns `None` if it's too short to hold the declared id.
+/// Returns `None` if it's too short to hold the declared id, or the id is not a plain short token
+/// ([`crate::settings::device_id_ok`]) — such a client stays anonymous and is never remembered.
 fn parse_hello(b: &[u8]) -> Option<(String, String)> {
     if b.len() < 2 {
         return None;
@@ -509,9 +523,12 @@ fn parse_hello(b: &[u8]) -> Option<(String, String)> {
     if b.len() < 2 + id_len {
         return None;
     }
-    let stable_id = String::from_utf8_lossy(&b[2..2 + id_len]).into_owned();
-    let name = String::from_utf8_lossy(&b[2 + id_len..]).into_owned();
-    Some((stable_id, name))
+    let stable_id = std::str::from_utf8(&b[2..2 + id_len]).ok()?;
+    if !crate::settings::device_id_ok(stable_id) {
+        return None;
+    }
+    let name = client_text(&b[2 + id_len..], MAX_CLIENT_NAME_CHARS);
+    Some((stable_id.to_owned(), name))
 }
 
 struct AppState {
@@ -1203,11 +1220,35 @@ async fn icon_512_maskable_png() -> impl IntoResponse {
     png(ICON_512_MASKABLE_PNG)
 }
 
+/// Whether a browser's `Origin` header names the same host:port as its `Host` header.
+///
+/// WebSockets are exempt from CORS, so without this any web page the operator (or a guest) opens
+/// could connect to `/ws` and cast into every speaker. Every legitimate client — the web app, the
+/// TV app's pages — is served by this server, so its Origin is always this server.
+fn origin_matches_host(origin: &str, host: &str) -> bool {
+    let Some(rest) = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false; // "null" (sandboxed iframes, file://) or anything unexpected
+    };
+    !host.is_empty() && rest.eq_ignore_ascii_case(host)
+}
+
 async fn ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<Arc<AppState>>,
     RawQuery(query): RawQuery,
-) -> impl IntoResponse {
+    headers: axum::http::HeaderMap,
+) -> axum::response::Response {
+    // Browsers always send Origin on a WebSocket handshake; non-browser tools may omit it. A missing
+    // Origin is allowed: this check stops drive-by web pages, not a script someone runs on the LAN.
+    if let Some(origin) = headers.get(header::ORIGIN) {
+        let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+        let same = origin.to_str().is_ok_and(|o| origin_matches_host(o, host));
+        if !same {
+            tracing::warn!(?origin, host, "refused a WebSocket from another site's page");
+            return axum::http::StatusCode::FORBIDDEN.into_response();
+        }
+    }
     // `?pcm=1`: the TV app's sound-only page. It has no WebCodecs (plain HTTP), so it is sent PCM.
     let pcm = query.as_deref().is_some_and(|q| q.split('&').any(|kv| kv == "pcm=1"));
     // Cap WS message/frame size well below tungstenite's 64 MiB default so a malicious/buggy caster
@@ -1216,6 +1257,7 @@ async fn ws_upgrade(
     ws.max_message_size(8 * 1024 * 1024)
         .max_frame_size(8 * 1024 * 1024)
         .on_upgrade(move |socket| ws_client(socket, state, pcm))
+        .into_response()
 }
 
 /// Removes this client from the registry and decrements the connected-client
@@ -1561,7 +1603,7 @@ async fn serve(
                     Some(Ok(Message::Binary(b)))
                         if b.first() == Some(&MSG_CALIB_CTRL) && b.get(1) == Some(&CALIB_SUB_STATUS) =>
                     {
-                        let text = String::from_utf8_lossy(&b[2..]).into_owned();
+                        let text = client_text(&b[2..], MAX_CALIB_STATUS_CHARS);
                         if let Ok(mut reg) = state.clients_reg.lock() {
                             if let Some(e) = reg.get_mut(&conn_id) {
                                 e.calib_status = text;
@@ -1781,6 +1823,45 @@ async fn serve(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn websocket_origin_must_be_this_server() {
+        use super::origin_matches_host as ok;
+        assert!(ok("https://192.168.1.5:47001", "192.168.1.5:47001"));
+        assert!(ok("http://192.168.1.5:47002", "192.168.1.5:47002"));
+        assert!(ok("http://MyPC.local:47002", "mypc.local:47002"), "hosts are case-insensitive");
+        assert!(!ok("http://evil.example", "192.168.1.5:47002"), "another site");
+        assert!(!ok("http://192.168.1.5:8080", "192.168.1.5:47002"), "another port");
+        assert!(!ok("null", "192.168.1.5:47002"), "sandboxed or file:// page");
+        assert!(!ok("http://192.168.1.5:47002", ""), "no Host header");
+    }
+
+    #[test]
+    fn hello_is_bounded_and_its_id_checked() {
+        let hello = |id: &[u8], name: &[u8]| {
+            let mut b = vec![0x21, id.len() as u8];
+            b.extend_from_slice(id);
+            b.extend_from_slice(name);
+            super::parse_hello(&b)
+        };
+        assert_eq!(
+            hello(b"c8k2j9x1lz3f0ab", b"Kitchen\n\tPhone"),
+            Some(("c8k2j9x1lz3f0ab".into(), "KitchenPhone".into()))
+        );
+        let (_, long) = hello(b"tv-0a1b", &vec![b'x'; 8 * 1024 * 1024]).unwrap();
+        assert_eq!(long.chars().count(), super::MAX_CLIENT_NAME_CHARS);
+        assert!(hello(b"", b"x").is_none(), "empty id");
+        assert!(hello(b"a|b", b"x").is_none(), "id would break a settings key");
+        assert!(hello(&[0xff, 0xfe], b"x").is_none(), "id is not UTF-8");
+        assert!(super::parse_hello(&[0x21, 9, b'a']).is_none(), "truncated");
+    }
+
+    #[test]
+    fn client_text_drops_controls_and_caps_length() {
+        assert_eq!(super::client_text("é\u{7}ok".as_bytes(), 10), "éok");
+        assert_eq!(super::client_text(&[b'a'; 1000], 5), "aaaaa");
+        assert_eq!(super::client_text("ééé".as_bytes(), 2), "éé");
+    }
+
     #[test]
     fn tv_app_params_are_read_and_checked() {
         let p = super::tv_app_params(Some("app=1&id=tv-0a1b2c&name=Living+Room%20TV")).unwrap();

@@ -19,6 +19,23 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::video::codec::EncodedFrame;
+
+/// What travels with a frame from submission to the packet that contains it: the picture's capture
+/// time and whether it was a NEW picture (vs a re-encode of the last one). Both are needed to stamp
+/// the packet, and both describe the frame that went IN, which with FFmpeg's pipeline depth is not
+/// the frame submitted in the tick the packet comes OUT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    captured_ns: i64,
+    fresh: bool,
+}
+
+/// The writer's one-frame hand-off slot.
+type SubmitSlot = Arc<(Mutex<Option<(Vec<u8>, Stamp)>>, Condvar)>;
+/// Stamps of frames written to FFmpeg, oldest first.
+type PendingStamps = Arc<Mutex<std::collections::VecDeque<Stamp>>>;
+
 const MAX_AV1_PACKET_BYTES: usize = 16 * 1024 * 1024;
 
 /// AMD and Intel publish AV1 encode through VA-API. NVIDIA uses NVENC and does not require a
@@ -61,12 +78,12 @@ pub struct FfmpegAv1Encoder {
     /// observed (so shutdown detached the thread, `Drop` never ran, and FFmpeg was orphaned holding
     /// the render node), and — worst — a wedged driver never produced an `Err`, so the Auto->CPU
     /// fallback was unreachable in exactly the scenario it was written for.
-    submit: Arc<(Mutex<Option<(Vec<u8>, i64)>>, Condvar)>,
-    /// Capture times of frames handed to FFmpeg, oldest first. The reader pairs each emitted packet
+    submit: SubmitSlot,
+    /// Stamps of frames handed to FFmpeg, oldest first. The reader pairs each emitted packet
     /// with the front entry, which is what lets a packet be published under the capture time of the
     /// picture it actually contains. Sound because output order equals input order here: `-bf 0` on
     /// both backends, so there are no reordered frames.
-    pending: Arc<Mutex<std::collections::VecDeque<i64>>>,
+    pending: PendingStamps,
     packets: mpsc::Receiver<Result<Vec<u8>, String>>,
     stop: Arc<AtomicBool>,
     writer_thread: Option<JoinHandle<()>>,
@@ -208,9 +225,8 @@ impl FfmpegAv1Encoder {
         let (packet_tx, packets) = mpsc::channel();
         let stderr_text = Arc::new(Mutex::new(String::new()));
         let stop = Arc::new(AtomicBool::new(false));
-        let submit: Arc<(Mutex<Option<(Vec<u8>, i64)>>, Condvar)> =
-            Arc::new((Mutex::new(None), Condvar::new()));
-        let pending = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let submit: SubmitSlot = Arc::new((Mutex::new(None), Condvar::new()));
+        let pending: PendingStamps = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         // WRITER: owns the blocking pipe write, so parking here costs a dropped frame instead of a
         // stalled producer. Records each frame's capture time as it goes out, in submit order.
         let writer_thread = {
@@ -251,15 +267,25 @@ impl FfmpegAv1Encoder {
         })
     }
 
-    /// Submit a frame and return any packet FFmpeg has finished, WITH the capture time of the
-    /// picture that packet actually contains.
+    /// Submit a frame and return EVERY packet FFmpeg has finished since the last call, each with the
+    /// capture time and freshness of the picture that packet actually contains.
     ///
-    /// The returned capture time is the whole point. FFmpeg is a separate process with pipeline
-    /// depth, so the packet coming back is an earlier frame than the one going in. Publishing those
-    /// bits under the submitted frame's capture time — which is what happened before — stamps a
-    /// picture as newer than it is and lands directly on lip-sync, the exact error the
-    /// "every PTS is a content time" rule exists to prevent.
-    pub fn encode_bgra(&mut self, bgra: &[u8], captured_ns: i64) -> Result<(Vec<u8>, i64)> {
+    /// The stamps are the whole point. FFmpeg is a separate process with pipeline depth, so the
+    /// packets coming back are earlier frames than the one going in. Publishing those bits under the
+    /// submitted frame's capture time stamps a picture as newer than it is and lands directly on
+    /// lip-sync, the exact error the "every PTS is a content time" rule exists to prevent; using the
+    /// submitted frame's freshness stamps an old repeat as a new picture (seconds in the past after an
+    /// idle screen).
+    ///
+    /// All ready packets are returned, never just the newest: this is a low-delay P stream, so each
+    /// packet is a reference for the next and dropping one corrupts every picture until the next
+    /// keyframe (two seconds away — `force_keyframe` cannot help on this path).
+    pub fn encode_bgra(
+        &mut self,
+        bgra: &[u8],
+        captured_ns: i64,
+        fresh: bool,
+    ) -> Result<Vec<EncodedFrame>> {
         let expected = self.width as usize * self.height as usize * 4;
         if bgra.len() != expected {
             bail!("short BGRA frame: {} != {expected}", bgra.len());
@@ -277,26 +303,29 @@ impl FfmpegAv1Encoder {
         {
             let (lock, cv) = &*self.submit;
             let mut slot = lock.lock().map_err(|_| anyhow!("FFmpeg submit slot poisoned"))?;
-            *slot = Some((bgra.to_vec(), captured_ns));
+            let stamp = Stamp { captured_ns, fresh };
+            let stamp = match slot.take() {
+                Some((_, replaced)) => merge_unwritten(replaced, stamp),
+                None => stamp,
+            };
+            *slot = Some((bgra.to_vec(), stamp));
             cv.notify_one();
         }
-        // Drain EVERYTHING ready, not one packet. Taking a single packet per submitted frame meant
-        // any burst permanently became backlog, so the gap between a packet's content and the frame
-        // being submitted could only grow.
-        let mut newest: Option<Vec<u8>> = None;
+        // Drain EVERYTHING ready. Taking a single packet per submitted frame meant any burst
+        // permanently became backlog, so the gap between a packet's content and the frame being
+        // submitted could only grow.
+        let mut out = Vec::new();
         loop {
             match self.packets.try_recv() {
                 Ok(Ok(packet)) => {
-                    if let Some(dropped) = newest.replace(packet) {
-                        // More than one packet ready in a single tick: publish the newest and let the
-                        // older one go, rather than growing a queue we can never drain faster than
-                        // one per tick.
-                        tracing::debug!(
-                            bytes = dropped.len(),
-                            "ffmpeg: dropped a backlogged packet"
-                        );
-                        self.take_capture_time();
-                    }
+                    // Pair with the oldest un-answered submission. If the mapping has somehow run
+                    // dry, fall back to the submitted frame's own stamp rather than inventing one.
+                    let stamp = self.take_stamp().unwrap_or(Stamp { captured_ns, fresh });
+                    out.push(EncodedFrame {
+                        bits: packet,
+                        captured_ns: stamp.captured_ns,
+                        fresh: stamp.fresh,
+                    });
                 }
                 Ok(Err(e)) => {
                     return Err(anyhow!(
@@ -315,39 +344,34 @@ impl FfmpegAv1Encoder {
                 }
             }
         }
-        match newest {
-            Some(packet) => {
-                self.since_packet = 0;
-                self.last_packet = Instant::now();
-                // Pair with the oldest un-answered submission. If the mapping has somehow run dry,
-                // fall back to the submitted frame's own time rather than inventing one.
-                let content_ns = self.take_capture_time().unwrap_or(captured_ns);
-                Ok((packet, content_ns))
+        if out.is_empty() {
+            self.since_packet = self.since_packet.saturating_add(1);
+            // ALIVE BUT NOT ENCODING. Without this the producer would feed a wedged GPU for
+            // ever: `try_wait` only catches an FFmpeg that has already exited, and the write no
+            // longer fails because it happens on another thread. Returning Err is what makes
+            // Auto's CPU fallback reachable on a driver wedge, and what makes GPU-only report a
+            // real failure instead of freezing on its last picture.
+            if self.since_packet > self.fps.max(1) && self.last_packet.elapsed() > OUTPUT_STALL {
+                bail!(
+                    "FFmpeg {} accepted {} frames over {:?} without encoding any: {}",
+                    self.backend.describe(),
+                    self.since_packet,
+                    self.last_packet.elapsed(),
+                    self.diagnostics()
+                );
             }
-            None => {
-                self.since_packet = self.since_packet.saturating_add(1);
-                // ALIVE BUT NOT ENCODING. Without this the producer would feed a wedged GPU for
-                // ever: `try_wait` only catches an FFmpeg that has already exited, and the write no
-                // longer fails because it happens on another thread. Returning Err is what makes
-                // Auto's CPU fallback reachable on a driver wedge, and what makes GPU-only report a
-                // real failure instead of freezing on its last picture.
-                if self.since_packet > self.fps.max(1) && self.last_packet.elapsed() > OUTPUT_STALL
-                {
-                    bail!(
-                        "FFmpeg {} accepted {} frames over {:?} without encoding any: {}",
-                        self.backend.describe(),
-                        self.since_packet,
-                        self.last_packet.elapsed(),
-                        self.diagnostics()
-                    );
-                }
-                Ok((Vec::new(), captured_ns))
+        } else {
+            if out.len() > 1 {
+                tracing::debug!(packets = out.len(), "ffmpeg: several packets ready in one tick");
             }
+            self.since_packet = 0;
+            self.last_packet = Instant::now();
         }
+        Ok(out)
     }
 
-    /// Pop the oldest recorded submission time.
-    fn take_capture_time(&self) -> Option<i64> {
+    /// Pop the oldest recorded submission stamp.
+    fn take_stamp(&self) -> Option<Stamp> {
         self.pending.lock().ok().and_then(|mut q| q.pop_front())
     }
 
@@ -483,8 +507,8 @@ fn explain_probe_failure(backend: &HardwareBackend, diagnostic: &str) -> Option<
 /// the slot before they are ever written, which is the correct way to shed load.
 fn write_frames(
     mut stdin: ChildStdin,
-    submit: Arc<(Mutex<Option<(Vec<u8>, i64)>>, Condvar)>,
-    pending: Arc<Mutex<std::collections::VecDeque<i64>>>,
+    submit: SubmitSlot,
+    pending: PendingStamps,
     stop: Arc<AtomicBool>,
 ) {
     let (lock, cv) = &*submit;
@@ -507,14 +531,14 @@ fn write_frames(
             }
             slot.take()
         };
-        let Some((bgra, captured_ns)) = frame else { continue };
+        let Some((bgra, stamp)) = frame else { continue };
         if stop.load(Ordering::Relaxed) {
             return;
         }
         // Record BEFORE writing: a packet can only exist once the bytes are in, and if the write
         // fails we drop the entry again so the mapping cannot drift.
         if let Ok(mut q) = pending.lock() {
-            q.push_back(captured_ns);
+            q.push_back(stamp);
             // The queue can only grow if FFmpeg stops emitting, which encode_bgra already turns into
             // an error — this is a belt-and-braces cap so a wedge cannot grow it without bound.
             while q.len() > 240 {
@@ -529,6 +553,19 @@ fn write_frames(
             }
             return;
         }
+    }
+}
+
+/// The stamp for a frame that replaces `replaced` in the submit slot before the writer took it.
+///
+/// A repeat is a re-encode of the SAME picture, so if the overwritten frame was that picture's
+/// first, fresh submission the replacement inherits its freshness — otherwise a new picture whose
+/// fresh submission was overwritten would only ever reach FFmpeg as a "repeat" and be stamped like
+/// one.
+fn merge_unwritten(replaced: Stamp, next: Stamp) -> Stamp {
+    Stamp {
+        captured_ns: next.captured_ns,
+        fresh: next.fresh || (replaced.fresh && replaced.captured_ns == next.captured_ns),
     }
 }
 
@@ -570,5 +607,27 @@ fn collect_stderr(stderr: impl Read, latest: Arc<Mutex<String>>) {
             *text = line.trim().to_string();
         }
         line.clear();
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::{merge_unwritten, Stamp};
+
+    const fn st(captured_ns: i64, fresh: bool) -> Stamp {
+        Stamp { captured_ns, fresh }
+    }
+
+    #[test]
+    fn an_overwritten_fresh_frame_passes_its_freshness_to_its_repeat() {
+        // New picture at t=100 never reached FFmpeg; the next tick re-submits the same picture.
+        assert_eq!(merge_unwritten(st(100, true), st(100, false)), st(100, true));
+    }
+
+    #[test]
+    fn freshness_does_not_leak_onto_a_different_picture() {
+        assert_eq!(merge_unwritten(st(100, true), st(200, false)), st(200, false));
+        assert_eq!(merge_unwritten(st(100, false), st(100, false)), st(100, false));
+        assert_eq!(merge_unwritten(st(100, false), st(200, true)), st(200, true));
     }
 }

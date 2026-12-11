@@ -266,14 +266,14 @@ impl Drop for TapCapture {
     }
 }
 
-/// Reads the tap's input buffers. Handles both layouts CoreAudio may hand over: one interleaved
-/// buffer carrying every channel, or one mono buffer per channel.
+/// The IOProc CoreAudio calls on its real-time thread. A panic must never unwind out of here: it
+/// would cross CoreAudio's C frames (undefined behaviour, or a wedged audio device). `on_frame` runs
+/// the encoder and fan-out, so a bug anywhere downstream would land here — it is caught, logged once,
+/// and the buffer is dropped, the same way the Windows callbacks guard themselves.
 ///
 /// # Safety
 ///
-/// Called only by CoreAudio, as the IOProc registered in `TapCapture::start`: `client` is that
-/// call's `ctx` (a live `Ctx` no other thread touches while the IOProc runs), and `input` points to
-/// an AudioBufferList whose `mNumberBuffers` buffers each hold `mDataByteSize` bytes of f32 samples.
+/// As for [`read_tap_buffers`].
 unsafe extern "C-unwind" fn io_proc(
     _device: AudioObjectID,
     _now: NonNull<AudioTimeStamp>,
@@ -283,11 +283,28 @@ unsafe extern "C-unwind" fn io_proc(
     _output_time: NonNull<AudioTimeStamp>,
     client: *mut c_void,
 ) -> i32 {
-    let Some(ctx) = (client as *mut Ctx).as_mut() else { return 0 };
+    static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let run = std::panic::AssertUnwindSafe(|| read_tap_buffers(input, client));
+    if std::panic::catch_unwind(run).is_err() && !LOGGED.swap(true, Ordering::Relaxed) {
+        tracing::error!("system-audio tap callback panicked; dropping that buffer (logged once)");
+    }
+    0
+}
+
+/// Reads the tap's input buffers. Handles both layouts CoreAudio may hand over: one interleaved
+/// buffer carrying every channel, or one mono buffer per channel.
+///
+/// # Safety
+///
+/// Called only by CoreAudio, as the IOProc registered in `TapCapture::start`: `client` is that
+/// call's `ctx` (a live `Ctx` no other thread touches while the IOProc runs), and `input` points to
+/// an AudioBufferList whose `mNumberBuffers` buffers each hold `mDataByteSize` bytes of f32 samples.
+unsafe fn read_tap_buffers(input: NonNull<AudioBufferList>, client: *mut c_void) {
+    let Some(ctx) = (client as *mut Ctx).as_mut() else { return };
     let list = input.as_ptr();
     let count = (*list).mNumberBuffers as usize;
     if count == 0 {
-        return 0;
+        return;
     }
     let bufs: &[AudioBuffer] = std::slice::from_raw_parts((*list).mBuffers.as_ptr(), count);
     let as_f32 = |b: &AudioBuffer| -> &[f32] {
@@ -313,7 +330,6 @@ unsafe extern "C-unwind" fn io_proc(
             rs.push(l, right.get(i).copied().unwrap_or(l), acc, on_frame);
         }
     }
-    0
 }
 
 fn id_array(ids: &[AudioObjectID]) -> Retained<NSArray<NSNumber>> {

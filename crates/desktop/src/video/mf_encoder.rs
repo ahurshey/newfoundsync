@@ -44,6 +44,13 @@ pub struct MfEncoder {
     frame_idx: i64,
     sample_dur: i64, // 100-ns units per frame
     last_key: bool,  // did the most recent encode_bgra drain an MFT clean-point (keyframe) sample?
+    /// `METransformNeedInput` events seen but not yet answered with `ProcessInput`. In the async-MFT
+    /// contract each one is a single input credit; an event dropped on the floor is a credit lost,
+    /// and once they run out every `pump` waits its full deadline and fails.
+    input_credits: u32,
+    /// Kept so Auto can rebuild an equivalent CPU encoder if this one fails mid-stream.
+    fps: u32,
+    bitrate_kbps: u32,
 }
 
 impl MfEncoder {
@@ -162,6 +169,9 @@ impl MfEncoder {
                 frame_idx: 0,
                 sample_dur: 10_000_000 / fps.max(1) as i64,
                 last_key: false,
+                input_credits: 0,
+                fps,
+                bitrate_kbps,
             })
         }
     }
@@ -202,26 +212,33 @@ impl MfEncoder {
     unsafe fn pump(&mut self, sample: &IMFSample) -> Result<Vec<u8>> {
         let mut out = Vec::new();
         let started = std::time::Instant::now();
-        // Wait for the MFT to ask for input, draining any output that arrives meanwhile.
         let mut fed = false;
-        while !fed {
+        // Feed as soon as there is a credit, and handle EVERY event until the queue is empty — before
+        // feeding (waiting for a credit) and after (collecting ready output). NeedInput is counted
+        // wherever it shows up: the old trailing loop handled only HaveOutput and silently ate the
+        // NeedInput the MFT posts right after an output, so the next pump waited out its deadline.
+        loop {
+            if !fed && self.input_credits > 0 {
+                self.transform.ProcessInput(0, sample, 0).context("ProcessInput")?;
+                self.input_credits -= 1;
+                fed = true;
+            }
             match self.events.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
                 Ok(ev) => match ev.GetType()? {
-                    t if t == METransformNeedInput.0 as u32 => {
-                        self.transform.ProcessInput(0, sample, 0).context("ProcessInput")?;
-                        fed = true;
-                    }
+                    t if t == METransformNeedInput.0 as u32 => self.input_credits += 1,
                     t if t == METransformHaveOutput.0 as u32 => self.drain_output(&mut out)?,
                     // The MFT reporting its own failure. Surface it instead of spinning until the
-                    // deadline — `_ => {}` used to swallow this.
+                    // deadline, before or after this frame was fed.
                     t if t == MEError.0 as u32 => {
                         let hr = ev.GetStatus().unwrap_or_default();
                         bail!("encoder MFT reported MEError (status {hr:?})");
                     }
                     _ => {}
                 },
-                // No event yet (the expected case for NO_WAIT). Also covers a hard GetEvent failure,
-                // which the deadline below turns into an error rather than a spin.
+                // Nothing queued. Fed: everything immediately ready has been collected. Not fed: the
+                // expected wait for a credit — also covers a hard GetEvent failure, which the deadline
+                // turns into an error rather than a spin.
+                Err(_) if fed => break,
                 Err(_) => {
                     if started.elapsed() > PUMP_DEADLINE {
                         bail!(
@@ -234,13 +251,12 @@ impl MfEncoder {
                 }
             }
         }
-        // Collect any output that's immediately ready (non-blocking).
-        while let Ok(ev) = self.events.GetEvent(MF_EVENT_FLAG_NO_WAIT) {
-            if ev.GetType()? == METransformHaveOutput.0 as u32 {
-                self.drain_output(&mut out)?;
-            }
-        }
         Ok(out)
+    }
+
+    /// `(width, height, fps, bitrate_kbps)` for building an equivalent CPU encoder.
+    pub fn cpu_fallback_config(&self) -> (u32, u32, u32, u32) {
+        (self.width, self.height, self.fps, self.bitrate_kbps)
     }
 
     /// No-op: Media Foundation keyframes are driven by the GOP (`MF_MT_MAX_KEYFRAME_SPACING`,

@@ -132,7 +132,8 @@ impl ScreenCapture {
                 // The worker is still parked in the portal call and cannot be cancelled from here,
                 // so it is deliberately DETACHED rather than joined — teardown must not inherit the
                 // hang we are escaping. It owns everything it touches and exits once the dialog is
-                // answered or dismissed, finding no receiver.
+                // answered or dismissed: run_capture() sees its ready report go unreceived and
+                // returns instead of entering the PipeWire loop.
                 bail!(
                     "the screen-share dialog was not answered within {}s. Screen capture on Linux \
                      needs someone to approve it at the machine; there is no way to pre-authorise \
@@ -312,8 +313,17 @@ fn run_capture(
         .map_err(|e| anyhow!("connect the PipeWire stream: {e}"))?;
     params.clear();
 
-    // Setup is done and frames are on their way — release start_primary().
-    let _ = ready_tx.send(Ok(()));
+    // Setup is done and frames are on their way — release start_primary(). If it has stopped
+    // waiting (the dialog was answered after CONSENT_TIMEOUT), nobody holds `quit` for this session
+    // and nothing would ever end mainloop.run(): the share would stay live, its indicator lit, into a
+    // slot nobody reads. Returning here drops the stream and the remote fd, which ends the share.
+    if ready_tx.send(Ok(())).is_err() {
+        tracing::warn!(
+            "the screen-share dialog was answered after start-up had given up on it; closing this \
+             share. Start video again to use it"
+        );
+        return Ok(());
+    }
     mainloop.run();
     Ok(())
 }

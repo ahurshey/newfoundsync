@@ -18,6 +18,9 @@ use anyhow::{anyhow, bail, Context as _, Result};
 use newfoundsync_core::config::FRAME_DURATION_MS;
 use psimple::Simple;
 use pulse::callbacks::ListResult;
+use pulse::context::subscribe::{
+    Facility as SubFacility, InterestMaskSet, Operation as SubOperation,
+};
 use pulse::context::{Context, FlagSet as ContextFlagSet, State as ContextState};
 use pulse::mainloop::standard::{IterateResult, Mainloop};
 use pulse::operation::{Operation, State as OpState};
@@ -265,64 +268,61 @@ impl PulseCapture {
         let thread = thread::Builder::new()
             .name("pulse-app-capture".into())
             .spawn(move || {
-                let setup = (|| -> Result<(PulseConn, Stream, String)> {
+                let setup = (|| -> Result<(PulseConn, Stream, SinkInput)> {
                     let mut conn = connect_pulse("Newfoundsync")?;
                     let target = resolve_sink_input(&mut conn, pid)?;
-                    let monitor = sink_monitor_name(&mut conn, target.sink)?;
-                    let spec = Spec { format: Format::S16le, channels: 2, rate: 48_000 };
-                    if !spec.is_valid() {
-                        bail!("invalid PulseAudio sample spec");
-                    }
-                    let mut stream = Stream::new(&mut conn.context, "app audio", &spec, None)
-                        .ok_or_else(|| anyhow!("allocate PulseAudio record stream"))?;
-                    // ORDER IS LOAD-BEARING: libpulse requires set_monitor_stream() before
-                    // connect_record(). Called after, it is ignored — and an ignored filter is the
-                    // worst possible failure here, because capture still "works": the UI says the
-                    // app's name, frames flow, listeners hear audio. It would just be everyone's
-                    // audio, broadcast to the LAN, with nothing on screen to say so.
-                    stream.set_monitor_stream(target.index).map_err(|e| {
-                        anyhow!("filter capture to sink-input {}: {e:?}", target.index)
-                    })?;
-                    // Same 20 ms fragment the whole-system path asks for. Without it this path gets
-                    // the server default (~340 ms on a monitor source) and the burst below re-blocks
-                    // it into ~17 frames emitted back-to-back, all claiming nearly one instant.
-                    stream
-                        .connect_record(
-                            Some(&monitor),
-                            Some(&FRAGMENT_ATTR),
-                            StreamFlagSet::ADJUST_LATENCY,
-                        )
-                        .map_err(|e| anyhow!("connect record stream to '{monitor}': {e:?}"))?;
-                    loop {
-                        match conn.mainloop.iterate(true) {
-                            IterateResult::Success(_) => {}
-                            IterateResult::Quit(_) => bail!("mainloop quit connecting the stream"),
-                            IterateResult::Err(e) => bail!("mainloop error: {e:?}"),
-                        }
-                        match stream.get_state() {
-                            StreamState::Ready => break,
-                            StreamState::Failed => bail!("record stream failed to connect"),
-                            StreamState::Terminated => bail!("record stream terminated"),
-                            _ => {}
-                        }
-                    }
-                    // Say the scope out loud in the status line. "Firefox" alone reads like a
-                    // device name; the operator needs to be able to tell at a glance that the LAN
-                    // is getting one app rather than the machine.
-                    Ok((conn, stream, format!("{}  — this app only", target.label())))
+                    let stream = open_app_tap(&mut conn, &target)?;
+                    Ok((conn, stream, target))
                 })();
 
-                let (mut conn, mut stream, label) = match setup {
-                    Ok(v) => {
-                        let _ = ready_tx.send(Ok(v.2.clone()));
-                        v
-                    }
+                let (mut conn, stream, target) = match setup {
+                    Ok(v) => v,
                     Err(e) => {
                         let _ = ready_tx.send(Err(format!("{e:#}")));
                         return;
                     }
                 };
+                // Say the scope out loud in the status line. "Firefox" alone reads like a device
+                // name; the operator needs to be able to tell at a glance that the LAN is getting
+                // one app rather than the machine.
+                let label = format!("{}  — this app only", target.label());
+                let _ = ready_tx.send(Ok(label.clone()));
                 tracing::info!("[capture] per-app capture active: {label}");
+                // RE-ATTACH WHEN THE APP'S STREAM IS REPLACED. A sink input is not the app: pausing,
+                // stopping or seeking can remove it and bring it back under a NEW index (see
+                // SinkInput). Our tap is bound to the old index, so on PulseAudio it is killed with
+                // it (peek fails), and on PipeWire it may simply go quiet for ever. Either way the
+                // UI would keep saying "this app only" over silence until someone restarted the
+                // source. So while the tap is gone or quiet, look the app up again every
+                // `RECHECK` and re-attach to whatever stream it now has; padding keeps clients fed
+                // meanwhile.
+                const RECHECK: Duration = Duration::from_secs(1);
+                let mut stream = Some(stream);
+                let mut tapped = target.index;
+                let mut next_check = Instant::now() + RECHECK;
+                // DROP THE TAP THE MOMENT ITS SINK INPUT IS REMOVED. This is a privacy guard, not a
+                // nicety: on PipeWire a monitor stream whose filter target has gone does NOT fail —
+                // it carries on as an UNFILTERED monitor of the whole sink. Measured: the peak went
+                // from the tapped app's 800 to ~20000 the instant it stopped, i.e. every other app
+                // on that output was being broadcast under a UI that said "this app only". So we
+                // watch for the removal and disconnect before reading another byte.
+                let removed: std::rc::Rc<std::cell::RefCell<Vec<u32>>> = Default::default();
+                {
+                    let removed = removed.clone();
+                    conn.context.set_subscribe_callback(Some(Box::new(move |fac, op, index| {
+                        if fac == Some(SubFacility::SinkInput) && op == Some(SubOperation::Removed)
+                        {
+                            removed.borrow_mut().push(index);
+                        }
+                    })));
+                    let _ = conn.context.subscribe(InterestMaskSet::SINK_INPUT, |ok| {
+                        if !ok {
+                            tracing::warn!(
+                                "per-app capture could not watch for its app's stream ending"
+                            );
+                        }
+                    });
+                }
 
                 let mut pending: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
                 let mut scratch: Vec<i16> = Vec::with_capacity(FRAME_SAMPLES * 2);
@@ -362,27 +362,30 @@ impl PulseCapture {
                             break;
                         }
                     }
-                    scratch.clear();
-                    // Empty must NOT be discarded (there is nothing to drop, and discarding an
-                    // empty peek is an error); a Hole must be, or the read pointer never advances.
-                    let mut consumed = true;
-                    match stream.peek() {
-                        Ok(PeekResult::Data(d)) => {
-                            scratch.extend(
-                                d.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])),
-                            );
+                    // Removal events are dispatched by the iterate above, so this runs before the
+                    // first read that could carry unfiltered audio.
+                    let gone = std::mem::take(&mut *removed.borrow_mut());
+                    if stream.is_some() && gone.contains(&tapped) {
+                        if let Some(mut st) = stream.take() {
+                            let _ = st.disconnect();
                         }
-                        Ok(PeekResult::Hole(n)) => {
-                            tracing::debug!("pulse per-app capture: {n}-byte hole (xrun)");
-                        }
-                        Ok(PeekResult::Empty) => consumed = false,
-                        Err(e) => {
-                            tracing::error!("pulse per-app peek failed: {e:?}");
-                            break;
-                        }
+                        tracing::info!(
+                            "[capture] per-app: the app's audio stream ended; sending silence and \
+                             re-attaching when it plays again"
+                        );
+                        next_check = Instant::now();
                     }
-                    if consumed {
-                        let _ = stream.discard();
+                    scratch.clear();
+                    if let Some(st) = stream.as_mut() {
+                        if let Err(why) = read_tap(st, &mut scratch) {
+                            tracing::warn!(
+                                "[capture] per-app: lost the app's audio stream ({why}); sending \
+                                 silence and re-attaching when it plays again"
+                            );
+                            if let Some(mut gone) = stream.take() {
+                                let _ = gone.disconnect();
+                            }
+                        }
                     }
                     for s in &scratch {
                         peak = peak.max((*s as i32).abs());
@@ -438,13 +441,38 @@ impl PulseCapture {
                         on_frame(&silence);
                         next_due += frame_dur;
                     }
+                    if (stream.is_none() || padding) && Instant::now() >= next_check {
+                        next_check = Instant::now() + RECHECK;
+                        match resolve_sink_input(&mut conn, pid) {
+                            // Still the stream we are tapping: the app is just quiet.
+                            Ok(t) if stream.is_some() && t.index == tapped => {}
+                            Ok(t) => match open_app_tap(&mut conn, &t) {
+                                Ok(fresh) => {
+                                    if let Some(mut old) = stream.replace(fresh) {
+                                        let _ = old.disconnect();
+                                    }
+                                    tracing::info!(
+                                        from = tapped,
+                                        to = t.index,
+                                        "[capture] per-app: re-attached to the app's new stream"
+                                    );
+                                    tapped = t.index;
+                                }
+                                Err(e) => tracing::debug!("per-app re-attach failed: {e:#}"),
+                            },
+                            // Not playing at all right now: nothing to attach to yet.
+                            Err(_) => {}
+                        }
+                    }
                     if !had_data {
                         // Non-blocking iterate would otherwise spin a core. Well under one frame, so
                         // the padding cadence above stays accurate.
                         thread::sleep(Duration::from_millis(2));
                     }
                 }
-                let _ = stream.disconnect();
+                if let Some(mut st) = stream {
+                    let _ = st.disconnect();
+                }
                 let _ = done_tx.send(());
             })
             .context("spawn pulse-app-capture thread")?;
@@ -457,6 +485,71 @@ impl PulseCapture {
         };
         Ok(PulseCapture { stop, thread: Some(thread), done_rx, device_name, _virtual_sink: None })
     }
+}
+
+/// Open a record stream on `target`'s sink monitor, filtered to that one sink input, and wait
+/// until it is ready.
+fn open_app_tap(conn: &mut PulseConn, target: &SinkInput) -> Result<Stream> {
+    let monitor = sink_monitor_name(conn, target.sink)?;
+    let spec = Spec { format: Format::S16le, channels: 2, rate: 48_000 };
+    if !spec.is_valid() {
+        bail!("invalid PulseAudio sample spec");
+    }
+    let mut stream = Stream::new(&mut conn.context, "app audio", &spec, None)
+        .ok_or_else(|| anyhow!("allocate PulseAudio record stream"))?;
+    // ORDER IS LOAD-BEARING: libpulse requires set_monitor_stream() before
+    // connect_record(). Called after, it is ignored — and an ignored filter is the
+    // worst possible failure here, because capture still "works": the UI says the
+    // app's name, frames flow, listeners hear audio. It would just be everyone's
+    // audio, broadcast to the LAN, with nothing on screen to say so.
+    stream
+        .set_monitor_stream(target.index)
+        .map_err(|e| anyhow!("filter capture to sink-input {}: {e:?}", target.index))?;
+    // Same 20 ms fragment the whole-system path asks for. Without it this path gets
+    // the server default (~340 ms on a monitor source) and the burst below re-blocks
+    // it into ~17 frames emitted back-to-back, all claiming nearly one instant.
+    stream
+        .connect_record(Some(&monitor), Some(&FRAGMENT_ATTR), StreamFlagSet::ADJUST_LATENCY)
+        .map_err(|e| anyhow!("connect record stream to '{monitor}': {e:?}"))?;
+    loop {
+        match conn.mainloop.iterate(true) {
+            IterateResult::Success(_) => {}
+            IterateResult::Quit(_) => bail!("mainloop quit connecting the stream"),
+            IterateResult::Err(e) => bail!("mainloop error: {e:?}"),
+        }
+        match stream.get_state() {
+            StreamState::Ready => return Ok(stream),
+            StreamState::Failed => bail!("record stream failed to connect"),
+            StreamState::Terminated => bail!("record stream terminated"),
+            _ => {}
+        }
+    }
+}
+
+/// Move whatever the tap has into `out` (as samples). `Err` means the stream is gone — its sink
+/// input was removed, or the server dropped it — and has to be re-opened.
+fn read_tap(stream: &mut Stream, out: &mut Vec<i16>) -> std::result::Result<(), String> {
+    match stream.get_state() {
+        StreamState::Failed | StreamState::Terminated => return Err("stream ended".into()),
+        _ => {}
+    }
+    // Empty must NOT be discarded (there is nothing to drop, and discarding an empty peek is an
+    // error); a Hole must be, or the read pointer never advances.
+    let consumed = match stream.peek().map_err(|e| format!("peek: {e:?}"))? {
+        PeekResult::Data(d) => {
+            out.extend(d.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])));
+            true
+        }
+        PeekResult::Hole(n) => {
+            tracing::debug!("pulse per-app capture: {n}-byte hole (xrun)");
+            true
+        }
+        PeekResult::Empty => false,
+    };
+    if consumed {
+        let _ = stream.discard();
+    }
+    Ok(())
 }
 
 /// Open a 48 kHz stereo record stream on `monitor` with the shared 20 ms fragment.

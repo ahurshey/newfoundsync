@@ -181,7 +181,15 @@ pub struct DeviceMemo {
     pub last_seen: u64,
 }
 
-/// Most devices kept. The oldest by `last_seen` are dropped beyond this.
+impl DeviceMemo {
+    /// Whether the operator changed anything for this device, as opposed to it merely having
+    /// connected once with the defaults.
+    pub fn is_configured(&self) -> bool {
+        self.custom_name || self.vol != 1.0 || self.trim_ms != 0 || self.muted
+    }
+}
+
+/// Most devices kept. Beyond this, unconfigured devices go first, then the oldest by `last_seen`.
 const MAX_DEVICES: usize = 64;
 const DEVICE_PREFIX: &str = "dev.";
 
@@ -234,16 +242,29 @@ pub fn load_devices() -> std::collections::HashMap<String, DeviceMemo> {
 
 /// Replace the remembered devices with `devices` (preserving every other setting).
 pub fn save_devices(devices: &std::collections::HashMap<String, DeviceMemo>) -> Result<(), String> {
-    let mut keep: Vec<(&String, &DeviceMemo)> =
-        devices.iter().filter(|(id, _)| device_id_ok(id)).collect();
-    keep.sort_by(|a, b| b.1.last_seen.cmp(&a.1.last_seen));
-    keep.truncate(MAX_DEVICES);
+    let keep = devices_to_keep(devices);
     update(|map| {
         map.retain(|k, _| !k.starts_with(DEVICE_PREFIX));
         for (id, m) in keep {
             map.insert(format!("{DEVICE_PREFIX}{id}"), encode_device(m));
         }
     })
+}
+
+/// Which devices [`save_devices`] writes: at most [`MAX_DEVICES`], valid ids only.
+fn devices_to_keep(
+    devices: &std::collections::HashMap<String, DeviceMemo>,
+) -> Vec<(&String, &DeviceMemo)> {
+    let mut keep: Vec<(&String, &DeviceMemo)> =
+        devices.iter().filter(|(id, _)| device_id_ok(id)).collect();
+    // Devices the operator set up (named, levelled, synced or muted) are kept ahead of ones that
+    // merely connected, newest first within each group. Ids arrive unauthenticated over the LAN, so
+    // without this a burst of made-up ids would push every real room's settings out of the file.
+    keep.sort_by_key(|(_, m)| {
+        (std::cmp::Reverse(m.is_configured()), std::cmp::Reverse(m.last_seen))
+    });
+    keep.truncate(MAX_DEVICES);
+    keep
 }
 
 #[cfg(test)]
@@ -287,6 +308,29 @@ mod tests {
         let m = decode_device("5000|9999|1|7|0|x").unwrap();
         assert_eq!((m.vol, m.trim_ms), (1.0, 500));
         assert!(decode_device("not|a|device").is_none());
+    }
+
+    #[test]
+    fn made_up_ids_cannot_push_out_configured_devices() {
+        let mut devices = std::collections::HashMap::new();
+        devices.insert("kitchen".to_string(), DeviceMemo { last_seen: 1, ..memo("Kitchen") });
+        // A burst of fresh, unconfigured ids, all newer than the real device.
+        for i in 0..(MAX_DEVICES * 2) {
+            let fake = DeviceMemo {
+                custom_name: false,
+                vol: 1.0,
+                trim_ms: 0,
+                muted: false,
+                last_seen: 1_000 + i as u64,
+                ..memo("fake")
+            };
+            devices.insert(format!("fake{i}"), fake);
+        }
+        let keep = devices_to_keep(&devices);
+        assert_eq!(keep.len(), MAX_DEVICES);
+        assert_eq!(keep[0].0, "kitchen", "the configured device is kept first");
+        // Among the unconfigured ones, the newest win.
+        assert_eq!(keep[1].1.last_seen, 1_000 + (MAX_DEVICES * 2 - 1) as u64);
     }
 
     #[test]

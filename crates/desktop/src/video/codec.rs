@@ -158,6 +158,15 @@ pub(crate) fn bgra_to_i420(
     );
 }
 
+/// One encoded access unit and the picture it contains.
+pub struct EncodedFrame {
+    pub bits: Vec<u8>,
+    /// Capture time of the picture in `bits` — not necessarily the frame just submitted.
+    pub captured_ns: i64,
+    /// Whether that picture was new from the source, rather than a re-encode of the previous one.
+    pub fresh: bool,
+}
+
 /// The active video encoder — software AV1 (SVT-AV1) or, on Windows, GPU hardware via
 /// Media Foundation (AV1 where the GPU supports it). The server holds one; all
 /// arms expose the same encode/keyframe API.
@@ -283,22 +292,35 @@ impl VideoEncoder {
         Ok(VideoEncoder::Av1Cpu(e))
     }
 
-    /// Encode one frame, returning the bits and THE CAPTURE TIME OF THE PICTURE THOSE BITS CONTAIN.
+    /// Encode one frame, returning every access unit that is ready, each with THE CAPTURE TIME AND
+    /// FRESHNESS OF THE PICTURE IT CONTAINS.
     ///
-    /// For the in-process encoders that is simply `captured_ns` back again — one frame in, that
-    /// frame's bits out. The FFmpeg backend is a separate process with pipeline depth, so the packet
-    /// it returns belongs to an earlier frame and it reports that frame's capture time instead.
-    /// Returning it rather than assuming 1:1 is what keeps every PTS a content time; assuming it put
-    /// a systematic lip-sync error on the hardware path.
-    pub fn encode_bgra(&mut self, bgra: &[u8], captured_ns: i64) -> Result<(Vec<u8>, i64)> {
+    /// `fresh` says whether `bgra` is a new picture from the source or a re-encode of the last one.
+    /// For the in-process encoders the answer is simply what was passed in — one frame in, at most
+    /// that frame's bits out. The FFmpeg backend is a separate process with pipeline depth, so the
+    /// packets it returns belong to earlier frames and carry THOSE frames' stamps instead, and a tick
+    /// can return several. Every one must be published, in order: each is a reference for the next.
+    pub fn encode_bgra(
+        &mut self,
+        bgra: &[u8],
+        captured_ns: i64,
+        fresh: bool,
+    ) -> Result<Vec<EncodedFrame>> {
+        let one = |bits: Vec<u8>| {
+            if bits.is_empty() {
+                Vec::new()
+            } else {
+                vec![EncodedFrame { bits, captured_ns, fresh }]
+            }
+        };
         match self {
-            VideoEncoder::Av1Cpu(e) => e.encode_bgra(bgra).map(|b| (b, captured_ns)),
+            VideoEncoder::Av1Cpu(e) => e.encode_bgra(bgra).map(one),
             #[cfg(feature = "vp9")]
-            VideoEncoder::Vp9Cpu(e) => e.encode_bgra(bgra).map(|b| (b, captured_ns)),
+            VideoEncoder::Vp9Cpu(e) => e.encode_bgra(bgra).map(one),
             #[cfg(target_os = "windows")]
-            VideoEncoder::Av1Gpu(e) => e.encode_bgra(bgra).map(|b| (b, captured_ns)),
+            VideoEncoder::Av1Gpu(e) => e.encode_bgra(bgra).map(one),
             #[cfg(all(target_os = "linux", feature = "linux-hw-encode"))]
-            VideoEncoder::Av1Gpu(e) => e.encode_bgra(bgra, captured_ns),
+            VideoEncoder::Av1Gpu(e) => e.encode_bgra(bgra, captured_ns, fresh),
         }
     }
 
@@ -343,10 +365,11 @@ impl VideoEncoder {
         }
     }
 
-    /// Replace a failed Linux hardware encoder with the known-good CPU AV1 encoder. This is only
-    /// reachable for Auto mode; GPU-only deliberately exposes the failure to the caller instead.
+    /// Replace a failed hardware encoder (Media Foundation on Windows, FFmpeg on Linux) with the
+    /// known-good CPU AV1 encoder. This is only reachable for Auto mode; GPU-only deliberately
+    /// exposes the failure to the caller instead.
     pub fn fall_back_to_cpu(&mut self) -> Result<bool> {
-        #[cfg(all(target_os = "linux", feature = "linux-hw-encode"))]
+        #[cfg(any(target_os = "windows", all(target_os = "linux", feature = "linux-hw-encode")))]
         if let VideoEncoder::Av1Gpu(e) = self {
             let (width, height, fps, bitrate_kbps) = e.cpu_fallback_config();
             let cpu = Av1Encoder::new(width, height, fps, bitrate_kbps)

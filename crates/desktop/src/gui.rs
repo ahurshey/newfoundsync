@@ -1279,9 +1279,43 @@ impl ServerApp {
         if stamp {
             self.seen_stamped_at = Instant::now();
         }
+        self.prune_known();
         // Connection ids are never reused, so entries for gone connections only ever accumulate.
         if self.drops.len() > rows.len() + 32 {
             self.drops.retain(|id, _| rows.iter().any(|r| r.conn_id == *id));
+        }
+    }
+
+    /// Keep the in-memory device list bounded. Ids are unauthenticated, so a script on the LAN can
+    /// invent as many as it likes; past `MAX_KNOWN_DEVICES` the oldest devices that are neither
+    /// connected nor set up by the operator are forgotten. (What reaches disk is capped separately,
+    /// with the same preference — see `settings::save_devices`.)
+    fn prune_known(&mut self) {
+        const MAX_KNOWN_DEVICES: usize = 256;
+        if self.known.len() <= MAX_KNOWN_DEVICES {
+            return;
+        }
+        let mut idle: Vec<(u64, String)> = self
+            .known
+            .iter()
+            .filter(|(id, _)| {
+                // By value, not presence: the mixer fills in default entries for every row it draws.
+                !self.connected.contains(*id)
+                    && !self.client_names.contains_key(*id)
+                    && self.client_vols.get(*id).is_none_or(|v| *v == 1.0)
+                    && self.client_trims.get(*id).is_none_or(|t| *t == 0)
+                    && !self.client_muted.get(*id).copied().unwrap_or(false)
+            })
+            .map(|(id, k)| (k.last_seen, id.clone()))
+            .collect();
+        idle.sort_unstable();
+        let excess = self.known.len() - MAX_KNOWN_DEVICES;
+        for (_, id) in idle.into_iter().take(excess) {
+            self.known.remove(&id);
+            self.client_vols.remove(&id);
+            self.client_trims.remove(&id);
+            self.client_muted.remove(&id);
+            self.devices_dirty = true;
         }
     }
 

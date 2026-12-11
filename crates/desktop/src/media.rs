@@ -996,8 +996,10 @@ impl VideoProducer {
                                     enc.force_keyframe(); // a REQUEST; the GPU may honor it on its own GOP cadence
                                     last_key_req = Instant::now();
                                 }
-                                match enc.encode_bgra(&scaled, frame.captured_ns) {
-                                    Ok((bits, content_ns)) if !bits.is_empty() => {
+                                match enc.encode_bgra(&scaled, frame.captured_ns, fresh) {
+                                    // Usually zero or one unit; the FFmpeg backend can return several.
+                                    // All are published, in order — each is a reference for the next.
+                                    Ok(units) => for unit in units {
                                         // PTS describes when the PICTURE EXISTED, not when the
                                         // encoder finished with it. Stamping `mono_now()` here folded
                                         // the poll wait + scale + AV1 encode into the timestamp —
@@ -1006,15 +1008,16 @@ impl VideoProducer {
                                         // audio, so that went straight out as lip-sync error that
                                         // wobbled frame to frame and no fixed trim could remove.
                                         let now_ns = mono_now();
-                                        // content_ns, NOT frame.captured_ns: with a pipelined
+                                        // The UNIT's stamp, NOT this tick's frame: with a pipelined
                                         // encoder the bits coming back belong to an earlier frame,
-                                        // and stamping them with the frame we just submitted is a
-                                        // systematic lip-sync error. The in-process encoders return
-                                        // the same value they were given, so this is identical for
-                                        // them.
+                                        // so stamping them with the frame just submitted is a
+                                        // systematic lip-sync error — and taking this tick's
+                                        // freshness would stamp an old repeat as a new picture.
+                                        // The in-process encoders hand back exactly what they were
+                                        // given, so this is identical for them.
                                         let pts = video_pts(
-                                            fresh,
-                                            content_ns,
+                                            unit.fresh,
+                                            unit.captured_ns,
                                             now_ns,
                                             lead_ns,
                                             prev_pub,
@@ -1024,7 +1027,7 @@ impl VideoProducer {
                                         // of a deliberately frozen picture as though it were pipeline
                                         // latency — on an idle screen that printed 9118 ms, which
                                         // reads as a catastrophe and means nothing.
-                                        if fresh {
+                                        if unit.fresh {
                                             fresh_published += 1;
                                             if fresh_published == 60 {
                                                 // Past the encoder's cold start. This is exactly what
@@ -1032,7 +1035,7 @@ impl VideoProducer {
                                                 // large, video is arriving late and the client is
                                                 // likely dropping frames as past-due.
                                                 tracing::info!(
-                                                    ms = (now_ns - frame.captured_ns) / 1_000_000,
+                                                    ms = (now_ns - unit.captured_ns) / 1_000_000,
                                                     "video capture→publish latency"
                                                 );
                                             }
@@ -1043,16 +1046,15 @@ impl VideoProducer {
                                         // request would mislabel frames and the client (which discards
                                         // non-key chunks until a real keyframe) would stay black.
                                         // Codec-aware (AV1 sequence-header OBU / VP9 keyframe bit).
-                                        let is_key = enc.is_keyframe(&bits);
-                                        let mut msg = Vec::with_capacity(10 + bits.len());
+                                        let is_key = enc.is_keyframe(&unit.bits);
+                                        let mut msg = Vec::with_capacity(10 + unit.bits.len());
                                         msg.push(MSG_VIDEO);
                                         msg.extend_from_slice(&pts.to_be_bytes());
                                         msg.push(if is_key { 1 } else { 0 });
-                                        msg.extend_from_slice(&bits);
+                                        msg.extend_from_slice(&unit.bits);
                                         let _ = tx.send(Arc::new(msg));
                                         health.note_video();
-                                    }
-                                    Ok(_) => {} // no packet ready this tick
+                                    },
                                     Err(e) => {
                                         // WARN, not debug: a per-frame failure (e.g. after a GPU driver
                                         // reset) freezes the client picture on its last frame while
